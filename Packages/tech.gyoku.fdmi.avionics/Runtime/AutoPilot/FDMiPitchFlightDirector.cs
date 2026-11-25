@@ -121,6 +121,8 @@ namespace FDMi.avionics
         // 500 ft からの捕捉を高速化する。0.08 + vsMax 5.08 では 250 kt で
         // ±50 ft 整定に 23 s かかった。0.2 + vsMax 18 では 7.8 s（約 1/3）。
         // 150 kt は 7.7 s（約 1/2.3）で、30 ft の一時オーバーシュートに収まる。
+        // これは 4000 fpm からの捕捉。低い選択 VS では現在 VS を上限にするため、
+        // 捕捉時間は選択 VS に従う（250 kt / +1000 fpm で 27 s）。
         [Tooltip("高度誤差→VS のゲイン [1/s]")]
         public float altGain = 0.2f;
 
@@ -128,6 +130,7 @@ namespace FDMi.avionics
         // 捕捉が遅かった。18 m/s（3543 fpm）で初期の上昇をほぼ維持し、
         // 残高度が減ってから減速する。20.32 m/s（4000 fpm）では 150 kt の
         // オーバーシュートが 78 ft まで増えるため、18 を上限にする。
+        // 18 m/s は 4000 fpm 用。低い選択 VS では現在 VS を上限にする。
         [Tooltip("ALT CAP の VS 上限 [m/s]")]
         public float vsMax = 18f;
 
@@ -394,9 +397,20 @@ namespace FDMi.avionics
                     ApplyVsLoop(dt, vsNow, tasNow);
                     return;
                 case FDMiPitchMode.AltCap:
-                    _vsCmd = Mathf.Clamp(altGain * (_altRef - altNow), -vsMax, vsMax);
+                {
+                    float altErr = _altRef - altNow;
+                    _vsCmd = Mathf.Clamp(altGain * altErr, -vsMax, vsMax);
+                    // VS から ALT CAP へ入った直後、altGain*残高度は vsMax に張り付き、
+                    // 現在の VS より大きい上昇/降下を指令する。すると VS が目標方向へ
+                    // 加速した後に逆方向へ振れる。目標方向へ動いている間は現在の VS を
+                    // 上限/下限にして、現在 VS から 0 へ単調に減速させる。
+                    // Why not 遷移時だけフラグ: 手動 ALT CAP でも同じ過加速が起きる。
+                    // Why not 最低捕捉 VS: 低 VS の時間は縮むが、逆振れが戻る。
+                    if (altErr * vsNow > 0f)
+                        _vsCmd = altErr > 0f ? Mathf.Min(_vsCmd, vsNow) : Mathf.Max(_vsCmd, vsNow);
                     ApplyVsLoop(dt, vsNow, tasNow);
                     return;
+                }
                 case FDMiPitchMode.AltHold:
                 case FDMiPitchMode.GsCap:
                     _vsCmd = Mathf.Clamp(altGain * (_altRef - altNow), -vsHoldMax, vsHoldMax);
