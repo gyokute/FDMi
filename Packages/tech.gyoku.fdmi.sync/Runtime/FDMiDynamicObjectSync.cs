@@ -641,7 +641,15 @@ namespace FDMi.sync
         public override bool OnOwnershipRequest(VRCPlayerApi requestingPlayer, VRCPlayerApi newOwner)
         {
             if (authority == null) return true;
-            return authority._AllowOwnership(newOwner);
+            bool allow = authority._AllowOwnership(newOwner);
+            // TEMP(2-client verification): 除去予定
+            Debug.Log(
+                "[FDMPILOT] request req=" + requestingPlayer.playerId
+                    + " newOwner=" + newOwner.playerId
+                    + " allow=" + allow
+                    + " self=" + Networking.LocalPlayer.playerId
+            );
+            return allow;
         }
 
         // §6.7。書き込み順は固定: position/rotation → velocity → 待ち解除 → snap。

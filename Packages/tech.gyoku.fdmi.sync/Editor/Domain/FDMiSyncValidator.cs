@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Text;
+using FDMi.core;
 using UnityEditor;
 using UnityEngine;
 using VRC.SDK3.Components;
@@ -164,6 +165,57 @@ namespace FDMi.sync.Editor.Domain
                     r.Errors.Add("V-18: " + Name(a.parent) + " は body を持つので親にできません。");
                 if (HasParentCycle(a))
                     r.Errors.Add("V-18: " + Name(a) + " の parent に循環があります。");
+            }
+
+            // V-20: パイロットのローカル選出値を同期しない (ADR-0016)。
+            // 選出は全クライアントが席の占有からローカルに行う。PilotID/PilotActive を
+            // FDMiDataSyncGroup の LWW に載せると、選出結果が上書きされて所有権移譲が拒否される。
+            FDMiDataSyncGroup[] groups = Object.FindObjectsOfType<FDMiDataSyncGroup>(true);
+            for (int i = 0; i < groups.Length; i++)
+            {
+                string[] paths = groups[i].channelPaths;
+                for (int j = 0; j < paths.Length; j++)
+                {
+                    string path = paths[j];
+                    int slash = path.LastIndexOf('/');
+                    string leaf = slash >= 0 ? path.Substring(slash + 1) : path;
+                    if (leaf == "PilotID" || leaf == "PilotActive")
+                        r.Errors.Add(
+                            "V-20: " + Name(groups[i]) + " が " + path
+                                + " を同期しています。PilotID/PilotActive は同期しません (ADR-0016)。"
+                        );
+                }
+            }
+
+            // V-21: パイロット席は全クライアントで常時アクティブにする (ADR-0016)。
+            // FDMiObjectActivateBy* の配下に置くと、ゾーン外のクライアントで VRCStation/FDMiSeat が
+            // 無効になり、席の占有を入力にしたローカル選出が成立しない。
+            FDMiSeatManager[] seatManagers = Object.FindObjectsOfType<FDMiSeatManager>(true);
+            for (int i = 0; i < seatManagers.Length; i++)
+            {
+                FDMiSeat[] seats = seatManagers[i].allSeats;
+                if (seats == null) continue;
+                for (int j = 0; j < seats.Length; j++)
+                {
+                    FDMiSeat seat = seats[j];
+                    if (seat == null || seat.pilotPriority < 0) continue;
+                    Transform p = seat.transform.parent;
+                    while (p != null)
+                    {
+                        if (
+                            p.GetComponent<FDMiObjectActivateByValue>() != null
+                            || p.GetComponent<FDMiObjectActivateByBoolean>() != null
+                        )
+                        {
+                            r.Errors.Add(
+                                "V-21: " + Name(seat) + " が " + p.name
+                                    + " 配下にあり、ゾーン外で無効化されます。パイロット席は常時アクティブにしてください (ADR-0016)。"
+                            );
+                            break;
+                        }
+                        p = p.parent;
+                    }
+                }
             }
 
             for (int i = 0; i < r.Errors.Count; i++) Debug.LogError("[FDMiSync] " + r.Errors[i]);

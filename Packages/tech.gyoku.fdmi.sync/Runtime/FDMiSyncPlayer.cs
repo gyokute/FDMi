@@ -203,6 +203,25 @@ namespace FDMi.sync
             station.UseStation(player);
         }
 
+        // §9.8。任意の view 姿勢へ飛ぶ唯一の経路。respawn と FDMiPlayerTeleport が使う。
+        // Why-not: TeleportTo だけを呼ばない。_poseMm/_poseRot を次の _Tick まで古いままにすると、
+        // その間の _WriteViewPose がプレイヤーを旧位置へ引き戻す。
+        // Why-not: 不連続をまたいだ差分速度を送らない。0 から作り直し、次の _Tick が最初の
+        // サンプルとして扱う (§6.5)。0 にしないと受信側がその速度で外挿して飛ぶ。
+        public void _TeleportTo(Vector3 viewPos, Quaternion viewRot)
+        {
+            _poseMm[0] = FDMiSyncMath.RoundHalfAwayFromZero(viewPos.x * 1000f);
+            _poseMm[1] = FDMiSyncMath.RoundHalfAwayFromZero(viewPos.y * 1000f);
+            _poseMm[2] = FDMiSyncMath.RoundHalfAwayFromZero(viewPos.z * 1000f);
+            _poseRot = viewRot;
+            _refAnchorIndex = manager._rootIndex;
+            _hasSent = false;
+            _nextSendTime = 0f;
+
+            player.TeleportTo(viewPos, viewRot);
+            player.SetVelocity(Vector3.zero);
+        }
+
         // §9.8。root の respawn point へ自分の姿勢を作り直す。respawn 先は root の焼き値であり、
         // 基準アンカー (root) 相対の姿勢そのものなので変換しない。
         // Why-not: localPlayer.Respawn() を呼ばない。descriptor spawn は root frame に追従せず、
@@ -213,23 +232,13 @@ namespace FDMi.sync
             if (root == null)
                 return;
 
-            _poseMm[0] = root._bakedRespawnRelMm[0];
-            _poseMm[1] = root._bakedRespawnRelMm[1];
-            _poseMm[2] = root._bakedRespawnRelMm[2];
-            _poseRot = root._bakedRespawnRelRot;
-            _refAnchorIndex = manager._rootIndex;
-            // Why-not: 不連続をまたいだ差分速度を送らない。0 から作り直し、次の _Tick が最初の
-            // サンプルとして扱う (§6.5)。0 にしないと受信側がその速度で外挿して飛ぶ。
-            _hasSent = false;
-            _nextSendTime = 0f;
-
-            player.TeleportTo(
+            long[] mm = root._bakedRespawnRelMm;
+            _TeleportTo(
                 new Vector3(
-                    (float)_poseMm[0] * 0.001f,
-                    (float)_poseMm[1] * 0.001f,
-                    (float)_poseMm[2] * 0.001f),
-                _poseRot);
-            player.SetVelocity(Vector3.zero);
+                    (float)mm[0] * 0.001f,
+                    (float)mm[1] * 0.001f,
+                    (float)mm[2] * 0.001f),
+                root._bakedRespawnRelRot);
         }
 
         // §9.8。VRChat の respawn (落下・Respawn()) を root の respawn point へ置き直す。

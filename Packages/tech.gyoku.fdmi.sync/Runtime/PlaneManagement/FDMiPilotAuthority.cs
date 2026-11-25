@@ -53,6 +53,15 @@ namespace FDMi.sync
             if (anchor == null || PilotActive == null)
                 return;
 
+            // TEMP(2-client verification): 除去予定
+            Debug.Log(
+                "[FDMPILOT] synced self=" + Networking.LocalPlayer.playerId
+                    + " anchorActive=" + anchor._pilotActive
+                    + " mirror=" + PilotActive.Data
+                    + " pilot=" + (PilotID != null ? PilotID.Data : -999)
+                    + " isPilot=" + (IsPilot != null ? IsPilot.Data : false)
+            );
+
             if (PilotActive.Data != anchor._pilotActive)
                 PilotActive.Data = anchor._pilotActive;
 
@@ -125,6 +134,16 @@ namespace FDMi.sync
 
             bool isOwner = Networking.IsOwner(anchor.gameObject);
             int pilotId = PilotID.Data;
+            // TEMP(2-client verification): 除去予定
+            Debug.Log(
+                "[FDMPILOT] rec self=" + Networking.LocalPlayer.playerId
+                    + " owner=" + isOwner
+                    + " pilot=" + pilotId
+                    + " active=" + anchor._pilotActive
+                    + " isPilot=" + (IsPilot != null ? IsPilot.Data : false)
+                    + " inZone=" + (InZone != null ? InZone.Data : false)
+                    + " seated=" + (seatManager != null ? seatManager._IsPilotSeated() : false)
+            );
 
             if (!isOwner)
             {
