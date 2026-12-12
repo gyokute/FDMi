@@ -538,5 +538,120 @@ namespace FDMi.sync.Editor.Tests
                 UnityEngine.Object.DestroyImmediate(mgrGo);
             }
         }
+
+        [Test]
+        public void M21_rebase後のrespawnは焼きの基準アンカーから復元される()
+        {
+            // §7.4 / §9.8。manager anchor は原点そのもので、rebase で絶対姿勢が動く。respawn の焼きは
+            // 焼き時の manager anchor = initialAnchor の絶対姿勢を基準に取られているので、rebase 後に
+            // root-local を view とみなすと 1 rebase 分ずれた位置へ飛び、その view 座標が閾値を超えて
+            // 2 回目の rebase を誘発する。respawn は焼きの基準から絶対姿勢へ戻してから view へ写す。
+            GameObject initialGo = new GameObject("initial");
+            GameObject managerGo = new GameObject("manager");
+            GameObject playerGo = new GameObject("player");
+            try
+            {
+                FDMiSyncManager manager = managerGo.AddComponent<FDMiSyncManager>();
+                FDMiStaticObjectSync initial = initialGo.AddComponent<FDMiStaticObjectSync>();
+                FDMiManagerAnchor managerAnchor = managerGo.AddComponent<FDMiManagerAnchor>();
+                FDMiSyncPlayer player = playerGo.AddComponent<FDMiSyncPlayer>();
+
+                long[] initialAbs = new long[] { -3812291347L, 3641344747L, 3577618202L };
+                initial._absMm = new long[] { initialAbs[0], initialAbs[1], initialAbs[2] };
+                initial._rot = Pack(Quaternion.AngleAxis(30f, Vector3.up));
+                initial._Init(manager);
+                Quaternion refRot = initial._localRot;
+
+                manager.initialAnchor = initial;
+                manager.managerAnchor = managerAnchor;
+                manager._root = managerAnchor;
+                managerAnchor.manager = manager;
+                managerAnchor._localAbs = new long[] { initialAbs[0], initialAbs[1], initialAbs[2] };
+                managerAnchor._localRot = refRot;
+                managerAnchor._writesView = false;
+
+                player.manager = manager;
+
+                // 初期アンカーの配下にある respawnPoint の view 姿勢を manager anchor に焼く (E-09)。
+                Vector3 respawnView = new Vector3(-7.52f, 45.23f, -58.7f);
+                Quaternion respawnViewRot = Quaternion.AngleAxis(10f, Vector3.up);
+                long[] respawnAbs = new long[3];
+                FDMiEarth.ViewToAbsMm(initialAbs, refRot, respawnView, respawnAbs);
+                Quaternion respawnAbsRot = refRot * respawnViewRot;
+                FDMiEarth.RespawnRel(initialAbs, refRot, respawnAbs, respawnAbsRot,
+                    managerAnchor._bakedRespawnRelMm, out managerAnchor._bakedRespawnRelRot);
+
+                // 2 回の rebase。原点だけが FEF で y +1 km / z −1 km ずつ動く。
+                long[] shift = new long[] { 0L, 1000000L, -1000000L };
+                for (int k = 0; k < 2; k++)
+                    for (int i = 0; i < 3; i++)
+                        managerAnchor._localAbs[i] = managerAnchor._localAbs[i] + shift[i];
+
+                Vector3 pos;
+                Quaternion rot;
+                Assert.IsTrue(player._GetRespawnView(out pos, out rot), "焼き値から view を作れる");
+
+                // respawn は物理的に同じ点に戻る。絶対姿勢へ戻すと焼きの絶対姿勢と一致する。
+                long[] gotAbs = new long[3];
+                manager.AbsFromView(pos, gotAbs);
+                Assert.LessOrEqual(FDMiSyncMath.MaxAbsDeltaMm(respawnAbs, gotAbs), 1L,
+                    "rebase 後も respawn の絶対姿勢は動かない");
+                AssertVector(manager.ViewFromAbs(respawnAbs), pos, "view は現在の原点で写した値");
+
+                // 旧経路 (root-local を view とみなす) は 2 rebase 分ずれる。このずれが再 rebase の原因。
+                long[] wrongAbs = new long[3];
+                Quaternion wrongRot = Quaternion.identity;
+                FDMiSyncMath.ResolveAbs(managerAnchor._localAbs, managerAnchor._localRot,
+                    managerAnchor._bakedRespawnRelMm, managerAnchor._bakedRespawnRelRot, wrongAbs, out wrongRot);
+                Assert.Greater(FDMiSyncMath.MaxAbsDeltaMm(respawnAbs, wrongAbs), 1000000L,
+                    "root-local を view とみなすと 1 km 以上ずれる");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(playerGo);
+                UnityEngine.Object.DestroyImmediate(managerGo);
+                UnityEngine.Object.DestroyImmediate(initialGo);
+            }
+        }
+
+        [Test]
+        public void M22_車両rootのrespawnはroot相対のままviewへ出る()
+        {
+            // §9.8。物理的な root の絶対姿勢は機体の運動に追従する。respawn の焼きは root-local の
+            // ままなので、原点 (= root) で view へ写すだけでよい。manager anchor 用の基準差し替えを
+            // 他の root に漏らさない。
+            GameObject mgrGo = new GameObject("mgr");
+            GameObject rootGo = new GameObject("root");
+            GameObject playerGo = new GameObject("player");
+            try
+            {
+                FDMiSyncManager manager = mgrGo.AddComponent<FDMiSyncManager>();
+                FDMiStaticObjectSync root = rootGo.AddComponent<FDMiStaticObjectSync>();
+                FDMiSyncPlayer player = playerGo.AddComponent<FDMiSyncPlayer>();
+
+                root._absMm = new long[] { 6371000000L, 0L, 0L };
+                root._rot = Pack(Quaternion.identity);
+                root._Init(manager);
+                root._bakedRespawnRelMm = new long[] { 2000L, 1500L, -3000L };
+                root._bakedRespawnRelRot = Quaternion.AngleAxis(90f, Vector3.up);
+
+                // manager anchor は root ではない。initialAnchor が未設定でも root 基準で解く。
+                manager._root = root;
+                player.manager = manager;
+
+                Vector3 pos;
+                Quaternion rot;
+                Assert.IsTrue(player._GetRespawnView(out pos, out rot));
+                AssertVector(new Vector3(2f, 1.5f, -3f), pos, "root-local がそのまま view");
+                Assert.IsTrue(Quaternion.Angle(Quaternion.AngleAxis(90f, Vector3.up), rot) < 1e-4f,
+                    "root-local の回転");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(playerGo);
+                UnityEngine.Object.DestroyImmediate(rootGo);
+                UnityEngine.Object.DestroyImmediate(mgrGo);
+            }
+        }
     }
 }

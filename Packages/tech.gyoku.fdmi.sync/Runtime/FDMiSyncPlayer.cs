@@ -55,6 +55,9 @@ namespace FDMi.sync
         // 基準アンカーの絶対位置の受け皿。
         long[] _refAbs = new long[3];
 
+        // §9.8。respawn の絶対姿勢の受け皿。焼きの基準から展開する。
+        long[] _respawnAbs = new long[3];
+
         // §6.5 / ADR-0030。プレイヤーは親アンカーの予測で既に動くため、子の相対姿勢まで
         // 予測しない。parent-local 書きと合わせて予測経路へ移すのは ADR-0030 の後。
         public override void _InitLocal()
@@ -222,23 +225,51 @@ namespace FDMi.sync
             player.SetVelocity(Vector3.zero);
         }
 
-        // §9.8。root の respawn point へ自分の姿勢を作り直す。respawn 先は root の焼き値であり、
-        // 基準アンカー (root) 相対の姿勢そのものなので変換しない。
+        // §9.8。respawn の焼き (基準アンカー相対) を view 姿勢へ展開する。
+        // Why-not: 焼き値をそのまま view として TeleportTo しない。root が manager anchor のとき、
+        // root の絶対姿勢は rebase で動く座標系そのものであり、焼きは initialAnchor の絶対姿勢を
+        // 基準に取られている。rebase 後に root-local を view とみなすと 1 rebase 分ずれた位置へ飛び、
+        // その view 座標が閾値を超えて 2 回目の rebase を誘発する (§7.3 / §9.8)。
+        // Why-not: manager anchor の焼き値を rebase ごとに書き換えない。焼き値は Editor の出力であり、
+        // Runtime の状態を混ぜると root を戻したときに二重適用される。基準は initialAnchor に固定する。
+        public bool _GetRespawnView(out Vector3 viewPos, out Quaternion viewRot)
+        {
+            viewPos = Vector3.zero;
+            viewRot = Quaternion.identity;
+            if (manager == null)
+                return false;
+
+            FDMiSyncAnchor root = manager.GetRoot();
+            if (root == null)
+                return false;
+
+            // 物理的な root (車両・静的アンカー) は root-local がそのまま意味を持つ。
+            // 自由移動中にだけ root になる manager anchor は原点そのものであり、焼きの基準は
+            // 焼き時に manager anchor と同じ絶対姿勢を持つ initialAnchor である (§5.4 手順 2 / E-09)。
+            FDMiSyncAnchor refAnchor = root;
+            if (root == manager.managerAnchor && manager.initialAnchor != null)
+                refAnchor = manager.initialAnchor;
+
+            refAnchor.GetAbsoluteMm(_refAbs);
+            Quaternion refRot = refAnchor.GetAbsoluteRotation();
+            Quaternion respawnRot = Quaternion.identity;
+            FDMiSyncMath.ResolveAbs(_refAbs, refRot, root._bakedRespawnRelMm, root._bakedRespawnRelRot,
+                _respawnAbs, out respawnRot);
+            viewPos = manager.ViewFromAbs(_respawnAbs);
+            viewRot = manager.ViewRotFromAbs(respawnRot);
+            return true;
+        }
+
+        // §9.8。root の respawn point へ自分の姿勢を作り直す。
         // Why-not: localPlayer.Respawn() を呼ばない。descriptor spawn は root frame に追従せず、
         // 任意の respawnPoint へ飛べない。TeleportTo が唯一の経路 (§9.8 / ADR-0002)。
         public void _RespawnLocalPlayer()
         {
-            FDMiSyncAnchor root = manager.GetRoot();
-            if (root == null)
+            Vector3 pos;
+            Quaternion rot;
+            if (!_GetRespawnView(out pos, out rot))
                 return;
-
-            long[] mm = root._bakedRespawnRelMm;
-            _TeleportTo(
-                new Vector3(
-                    (float)mm[0] * 0.001f,
-                    (float)mm[1] * 0.001f,
-                    (float)mm[2] * 0.001f),
-                root._bakedRespawnRelRot);
+            _TeleportTo(pos, rot);
         }
 
         // §9.8。VRChat の respawn (落下・Respawn()) を root の respawn point へ置き直す。
