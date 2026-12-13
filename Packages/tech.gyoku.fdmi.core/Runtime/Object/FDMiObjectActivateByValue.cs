@@ -21,6 +21,10 @@ namespace FDMi.core
         [Tooltip("有効化を反転する。true で閾値以下のとき表示")]
         public bool onWhenDisable;
 
+        private void Start()
+        {
+            OnChange();
+        }
         public void OnChange()
         {
             gameObject.SetActive((Value.GetFloat() > threshold) ^ onWhenDisable);

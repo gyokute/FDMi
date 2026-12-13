@@ -38,7 +38,7 @@ Material:
     - _SunSize: 0.02
     - _SunSizeConvergence: 5
     m_Colors:
-    - _FDMiCameraAbs: {r: -3811527, g: 3641532.5, b: 3577942.8, a: 0}
+    - _FDMiCameraAbs: {r: -3811513.5, g: 3641571, b: 3577927.2, a: 0}
     - _FDMiOriginRot: {r: -0.1838443, g: 0.81350493, b: 0.42475843, a: 0.3521241}
     - _GroundColor: {r: 0.078431375, g: 0.078431375, b: 0.08627451, a: 1}
     - _SkyTint: {r: 0.5, g: 0.5, b: 0.5, a: 1}
