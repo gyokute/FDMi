@@ -22,6 +22,20 @@ namespace FDMi.dynamics
         [Tooltip("対気速度を測る機体の Rigidbody")]
         public Rigidbody body;
 
+        [Tooltip("パイロット判定の解決パス")]
+        public string IsPilotPath = "~/IsPilot";
+
+        [FDMiDataPath(nameof(IsPilotPath))]
+        [Tooltip("ローカルプレイヤーがパイロットか。非パイロットは同期速度を使う")]
+        public FDMiBool IsPilot;
+
+        [Tooltip("非パイロット時の機体速度の解決パス")]
+        public string BodyVelocityPath = "~/Physics/BodyVelocity";
+
+        [FDMiDataPath(nameof(BodyVelocityPath))]
+        [Tooltip("機体座標の対地速度 [m/s]。非パイロットの対気速度計算に使う")]
+        public FDMiVector3 BodyVelocity;
+
         [Tooltip("風速の解決パス")]
         public string WindPath = "~/Physics/Wind";
 
@@ -132,7 +146,9 @@ namespace FDMi.dynamics
         [Tooltip("加速度の一次遅れ [s]。ノイズ吸収用")]
         public float tauAcc = 0.5f; // 加速度の一次遅れ [s] (微分のノイズ吸収。定常値は変えない)
 
+        bool[] _isPilot;
         Vector3[] _wind;
+        Vector3[] _bodyVel;
         float[] _sat,
             _ps,
             _rho,
@@ -150,7 +166,9 @@ namespace FDMi.dynamics
 
         void Start()
         {
+            _isPilot = IsPilot.data;
             _wind = Wind.data;
+            _bodyVel = BodyVelocity.data;
             _sat = SAT.data;
             _ps = StaticPressure.data;
             _rho = Rho.data;
@@ -175,8 +193,18 @@ namespace FDMi.dynamics
             if (dt <= 0f)
                 return;
 
-            Vector3 vel = body.velocity;
-            Vector3 local = Quaternion.Inverse(body.rotation) * (vel - _wind[0]);
+            Quaternion invRot = Quaternion.Inverse(body.rotation);
+            Vector3 local;
+            if (_isPilot[0])
+            {
+                local = invRot * (body.velocity - _wind[0]);
+            }
+            else
+            {
+                // 非パイロットの body は kinematic で body.velocity が 0。
+                // FDMiGroundAttitude が同期速度から作る機体座標の対地速度を使う。
+                local = _bodyVel[0] - invRot * _wind[0];
+            }
             _air[0] = local;
 
             _alpha[0] = -Mathf.Atan2(local.y, local.z) * Mathf.Rad2Deg;
