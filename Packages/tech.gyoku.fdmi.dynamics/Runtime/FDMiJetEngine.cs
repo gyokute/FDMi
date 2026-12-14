@@ -141,17 +141,33 @@ namespace FDMi.dynamics
         public FDMiFloat n2;
 
         #region "Design parameters"
-        [Header("Spool transient (first-order lag)")]
+        [Header("Spool transient (direct N2/N1 lag)")]
         [Tooltip("HP スプールの時定数 [s]")]
-        public float tauN2 = 0.4f; // HP spool lag [s]: N2^3 target-reservoir lag (rate only, steady-state free)
+        public float tauN2 = 2.5f; // direct N2 lag [s] (rate only, steady-state free)
         [Tooltip("ファンスプールの時定数 [s]")]
-        public float tauN1 = 0.75f; // fan spool lag [s]: N1^2 target-reservoir lag (rate only, steady-state free)
+        public float tauN1 = 1.2f; // direct N1 lag [s] (rate only, steady-state free)
+        [Tooltip("通常時の N2 加速率上限 [1/s]")]
+        public float n2AccelMax = 0.15f;
+        [Tooltip("N2 減速率上限 [1/s]")]
+        public float n2DecelMax = 0.20f;
+        [Tooltip("スタート中の N2 加速率上限 [1/s]")]
+        public float n2StartAccelMax = 0.008f;
+        [Tooltip("スタート用加速率を解除する N2")]
+        public float startRateEndN2 = 0.33f;
+        [Tooltip("N1 加速率上限 [1/s]")]
+        public float n1AccelMax = 0.20f;
+        [Tooltip("N1 減速率上限 [1/s]")]
+        public float n1DecelMax = 0.25f;
+        [Tooltip("燃料許可の N2 下限（スターターでここまで回してから点火）")]
+        public float fuelEnableN2 = 0.15f;
+        [Tooltip("燃料許可を解除する N2（ヒステリシス）")]
+        public float fuelDisableN2 = 0.08f;
         [Tooltip("スロットル 0 のバルブ開度")]
         public float fuelIdle = 0.10f; // valve opening at thr=0; idle N2 emerges as (fuelIdle·ign)^(1/3) (load ∝ N³). 燃料比 = 回転³ の恒等式。
         [Tooltip("スターターの出力。N2 の目標回転")]
-        public float starterAccel = 0.3f; // starter output rating (motoring N2 target; spool-up shaped by tauStarter)
+        public float starterAccel = 0.02f; // starter output rating (motoring N2 target; spool-up shaped by tauStarter)
         [Tooltip("スターターの立ち上がり時定数 [s]")]
-        public float tauStarter = 1.8f; // starter spool-up lag [s]: air-starter/duct fill (rate only, steady-state free)
+        public float tauStarter = 22f; // starter spool-up lag [s]: air-starter/duct fill (rate only, steady-state free)
         [Tooltip("ラム圧のスプール駆動効率")]
         public float etaWind = 0.07f; // fraction of ram enthalpy driving the spools (M0.8 cruise -> N1~0.21)
         [Tooltip("ラム空気の時定数 [s]")]
@@ -161,13 +177,21 @@ namespace FDMi.dynamics
         [Tooltip("ITT/EGT のセンサー時定数 [s]")]
         public float tauProbe = 2.5f; // ITT/EGT sensor+metal lumped heat capacity [s] (shared)
         [Tooltip("点火完了度の S カーブ尺度")]
-        public float lightOffN2 = 0.08f; // ignition S-curve scale [0,1]; idle で ign≈1 になる尺度(点火窓は N2 5–15%)
+        public float lightOffN2 = 0.15f; // ignition S-curve scale [0,1]; idle で ign≈1 になる尺度(点火窓は N2 15% 前後)
         [Tooltip("過回転クランプ倍率")]
         public float overspeedMargin = 1.20f; // overspeed clamp factor vs rating (N2/N1 clamp only)
 
+        // 理想サイクルに含まれない取付損失・ノズル損失の校正。CF6-50C2 は core 0.544 / fan 0.85 で
+        // ISA SL 全開 51,800 lbf に一致する（温度・燃料流量は変更しない）。
+        [Header("Thrust calibration")]
+        [Tooltip("コア推力（N2 由来）の校正係数")]
+        public float coreThrustScale = 1.0f;
+        [Tooltip("ファン推力（N1 由来）の校正係数")]
+        public float fanThrustScale = 1.0f;
+
         [Header("Spool transient (torque balance)")]
         [Tooltip("スターターカットアウト回転 [定格比]")]
-        public float cutoutN2 = 0.42f; // starter cutout speed [rating ratio] (below fuel-on idle ~0.445 so a lit start cuts out; calibrate, do not reuse other engines)
+        public float cutoutN2 = 0.30f; // starter cutout speed [rating ratio] (below fuel-on idle so a lit start cuts out; calibrate, do not reuse other engines)
         [Tooltip("軸受・風損の係数")]
         public float spoolFric = 0.02f; // bearing/windage coefficient (dimensionless torque at N=1; Hashmi §4.1 loss factor)
         [Tooltip("LP タービンからコアへの駆動結合")]
@@ -249,11 +273,10 @@ namespace FDMi.dynamics
 
         float _n1 = 0f;
         float _n2 = 0f;
-        float _c2 = 0f; // HP lag state: N2^3 target reservoir (fuel/ignition/starter), lagged by tauN2
-        float _c1 = 0f; // LP lag state: N1^2 target reservoir (core drive), lagged by tauN1
-        float _ramC2 = 0f; // HP ram reservoir (windmill), lagged by tauN2
-        float _ramC1 = 0f; // LP ram reservoir (windmill), lagged by tauN1
+        float _ramC2 = 0f; // HP ram reservoir (windmill), lagged by tauRam
+        float _ramC1 = 0f; // LP ram reservoir (windmill), lagged by tauRam
         float _starterC = 0f; // starter output reservoir (spool-up lag), lagged by tauStarter
+        bool _fuelEnabled = false; // fuel gate latch: starter must reach fuelEnableN2 first
         float _thrEff = 0f;
         float _ittS = 288.15f; // ITT sensor/metal node [K]
         float _ittGas = 288.15f; // SolveThrust writes gas node (tt5) [K]
@@ -273,10 +296,23 @@ namespace FDMi.dynamics
             float fuelV = _fuelSw[0] ? 1f : 0f;
             float starterV = _starter[0] ? 1f : 0f;
 
+            // fuel gate: starter spins N2 to fuelEnableN2, then fuel can light; fuel switch off or
+            // N2 below fuelDisableN2 opens the latch again.
+            if (!_fuelEnabled)
+            {
+                if (fuelV > 0.5f && _n2 >= fuelEnableN2)
+                    _fuelEnabled = true;
+            }
+            else
+            {
+                if (fuelV < 0.5f || _n2 < fuelDisableN2)
+                    _fuelEnabled = false;
+            }
+            float fuelEff = _fuelEnabled ? 1f : 0f;
             float n2sq = _n2 * _n2;
 
             // [T1] valve opening u in [fuelIdle, 1] (fuel command)
-            float u = fuelV * (fuelIdle + (1f - fuelIdle) * thr);
+            float u = fuelEff * (fuelIdle + (1f - fuelIdle) * thr);
 
             // [T2] ignition completeness: threshold-free S-curve (starter spins N2 into self-light)
             float ign = n2sq / (n2sq + lightOffN2 * lightOffN2);
@@ -284,39 +320,38 @@ namespace FDMi.dynamics
             // [T3] ram total-temperature rise ratio: (Pt0/Ps0)^((g-1)/g) - 1 = Tt0/T0 - 1
             float ramH = Mathf.Pow(Mathf.Max(1f, pt0 / Mathf.Max(1f, ps0)), 0.285714f) - 1f;
 
-            // -- HP spool (N2): target reservoir + first-order lag, then static map N = cbrt(C) --
-            // cutout/friction are evaluated on the RAW (pre-latch) speed so the stop latch
-            // introduces no discontinuity into the reservoir feed (else land->recharge->release limit cycle).
-            // Steady state: C = u*ign + starterC*cutout(N) - fric*N + ramC = N^3 (same roots as before).
-            // tauN2 sets the rate only (TR-515 eq43: N/Wf = KE/(1+TE*S)).
-            float k2 = dt / (tauN2 + dt);
+            // -- HP spool (N2): direct first-order lag + acceleration/deceleration limits --
+            // Steady state: N2^3 = u*ign + starterC*cutout(N) - fric*N + ramC2 (same roots as before).
+            // The rate limit is what makes startup and throttle response independent of the N2 operating point.
             _starterC += (starterAccel * starterV - _starterC) * (dt / (tauStarter + dt));
-            float n2raw = Mathf.Pow(Mathf.Clamp(_c2 + _ramC2, 0f, overspeedMargin * overspeedMargin * overspeedMargin), 0.3333333f);
-            float ct2 = u * ign + _starterC
-                      * Mathf.Clamp01(1f - n2raw / Mathf.Max(cutoutN2, 1e-3f)) // starter (vanishes at cutout)
-                      - spoolFric * n2raw; // bearing/windage inside the lag, on raw speed (no latch jump)
-            _c2 += (ct2 - _c2) * k2;
             _ramC2 += (etaWind * ramH - _ramC2) * (dt / (tauRam + dt)); // ram-only lag: jitter absorbed pre-map
-            float n2cand = Mathf.Pow(Mathf.Clamp(_c2 + _ramC2, 0f, overspeedMargin * overspeedMargin * overspeedMargin), 0.3333333f);
-            // rotation-stop latch (single-sided release): latched 0 releases only above spoolStopN.
-            // Spinning N always follows the candidate (no hold-to-zero: decay reaches 0 by itself).
-            _n2 = _n2 <= 0f && n2cand < spoolStopN ? 0f : n2cand;
+            float ct2 = u * ign + _starterC
+                      * Mathf.Clamp01(1f - _n2 / Mathf.Max(cutoutN2, 1e-3f)) // starter (vanishes at cutout)
+                      - spoolFric * _n2; // bearing/windage
+            float n2ss = Mathf.Pow(Mathf.Clamp(ct2 + _ramC2, 0f, overspeedMargin * overspeedMargin * overspeedMargin), 0.3333333f);
+            float n2dot = (n2ss - _n2) / Mathf.Max(tauN2, 1e-3f);
+            float n2AccelLimit = _n2 < startRateEndN2 ? n2StartAccelMax : n2AccelMax;
+            n2dot = Mathf.Clamp(n2dot, -n2DecelMax, n2AccelLimit);
+            float n2next = _n2 + n2dot * dt;
+            // rotation-stop latch (single-sided release): latched 0 releases only when the target
+            // itself is above spoolStopN (using n2next here would keep re-latching at 0 forever).
+            _n2 = _n2 <= 0f && n2ss < spoolStopN ? 0f : Mathf.Max(0f, n2next);
 
-            // -- LP spool (N1): same structure (Gauss-Seidel: fresh N2). N1^2 = C1 + ramC1 --
-            float k1 = dt / (tauN1 + dt);
-            float n2sqNew = _n2 * _n2;
-            float n1raw = Mathf.Sqrt(Mathf.Clamp(_c1 + _ramC1, 0f, overspeedMargin * overspeedMargin));
-            _c1 += (ltCoupling * n2sqNew * n2sqNew - spoolFric * n1raw - _c1) * k1; // friction on raw speed
+            // -- LP spool (N1): direct first-order lag + acceleration/deceleration limits --
             _ramC1 += (etaWind * ramH * (1f + bypassRatio) - _ramC1) * (dt / (tauRam + dt)); // ram-only lag
-            float n1cand = Mathf.Sqrt(Mathf.Clamp(_c1 + _ramC1, 0f, overspeedMargin * overspeedMargin));
-            _n1 = _n1 <= 0f && n1cand < spoolStopN ? 0f : n1cand;
+            float n2sqNew = _n2 * _n2;
+            float n1ss = Mathf.Sqrt(Mathf.Clamp(ltCoupling * n2sqNew * n2sqNew - spoolFric * _n1 + _ramC1, 0f, overspeedMargin * overspeedMargin));
+            float n1dot = (n1ss - _n1) / Mathf.Max(tauN1, 1e-3f);
+            n1dot = Mathf.Clamp(n1dot, -n1DecelMax, n1AccelMax);
+            float n1next = _n1 + n1dot * dt;
+            _n1 = _n1 <= 0f && n1ss < spoolStopN ? 0f : Mathf.Max(0f, n1next);
 
             _n1Arr[0] = _n1;
             _n2Arr[0] = _n2;
 
             // 準定常熱力学は実スプールで駆動 (TR-515 p.3-4)。Tt4/Tt4max ≈ N2/N2max の熱スロットル則。
             // 床は不要(根因2の修理で ITT が N2 に対して単調になる)。C12 gate も不要。
-            _thrEff = fuelV * _n2;
+            _thrEff = fuelEff * _n2;
             // 推力を作るのはパイロットだけ。状態 (N2/N1) と計器値は全クライアントが同じ式で出す (ADR-0021)。
             if (_isPilot[0])
             {
@@ -419,14 +454,15 @@ namespace FDMi.dynamics
             float rev = Mathf.Clamp(_reverser[0], 0f, 1f);
             float coreRev = N2ReverseEnable ? 1f - 2f * rev : 1f;
             float fanRev = N1ReverseEnable ? 1f - 2f * rev : 1f;
-            float fg = coreRev * (uexit + (pexit - ps0) * _a8 / Mathf.Max(1e-6f, eair));
+            float coreGross = coreRev * (uexit + (pexit - ps0) * _a8 / Mathf.Max(1e-6f, eair));
             // fan nozzle
             float snpr = pt13 / Mathf.Max(1e-6f, ps0);
             float ues = Mathf.Sqrt(
                 Mathf.Max(0f, 2f * R / Mathf.Max(1e-6f, fac) * tt13 * etaNoz * (1f - Mathf.Pow(snpr, -fac)))
             );
             float pfexit = snpr <= 1.893f ? ps0 : 0.52828f * pt13;
-            fg += fanRev * (bypassRatio * ues + (pfexit - ps0) * bypassRatio * coreAreaM2 / Mathf.Max(1e-6f, eair));
+            float fanGross = fanRev * (bypassRatio * ues + (pfexit - ps0) * bypassRatio * coreAreaM2 / Mathf.Max(1e-6f, eair));
+            float fg = coreThrustScale * coreGross + fanThrustScale * fanGross;
 
             float dram = u0ms * (1f + bypassRatio);
             float fnet = fg - dram;

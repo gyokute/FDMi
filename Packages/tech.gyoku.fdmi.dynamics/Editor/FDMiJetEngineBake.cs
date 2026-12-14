@@ -111,14 +111,15 @@ namespace FDMi.dynamics.Editor
                 Mathf.Max(0f, 2f * R / Mathf.Max(1e-6f, fac) * etr * tt0 * e.etaNoz * (1f - Mathf.Pow(npr, -fac)))
             );
             float pexit = npr <= 1.893f ? ps0 : 0.52828f * pt8;
-            float fg = uexit + (pexit - ps0) * e._a8 / Mathf.Max(1e-6f, eair);
+            float coreGross = uexit + (pexit - ps0) * e._a8 / Mathf.Max(1e-6f, eair);
 
             float snpr = pt13 / Mathf.Max(1e-6f, ps0);
             float ues = Mathf.Sqrt(
                 Mathf.Max(0f, 2f * R / Mathf.Max(1e-6f, fac) * tt13 * e.etaNoz * (1f - Mathf.Pow(snpr, -fac)))
             );
             float pfexit = snpr <= 1.893f ? ps0 : 0.52828f * pt13;
-            fg += e.bypassRatio * ues + (pfexit - ps0) * e.bypassRatio * e.coreAreaM2 / Mathf.Max(1e-6f, eair);
+            float fanGross = e.bypassRatio * ues + (pfexit - ps0) * e.bypassRatio * e.coreAreaM2 / Mathf.Max(1e-6f, eair);
+            float fg = e.coreThrustScale * coreGross + e.fanThrustScale * fanGross;
 
             float tr4 = tt4 / Mathf.Max(1f, tt3);
             float fa = (tr4 - 1f) / (e.etaBurn * fhv / Mathf.Max(1f, cp3 * tt3) - tr4);
