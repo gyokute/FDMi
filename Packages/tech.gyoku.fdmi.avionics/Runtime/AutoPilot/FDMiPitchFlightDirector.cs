@@ -26,6 +26,8 @@ namespace FDMi.avionics
     [DefaultExecutionOrder(-400)]
     public class FDMiPitchFlightDirector : FDMiBehaviour
     {
+        [FDMiDataPathConst("~/IsPilot")]
+        public FDMiBool IsPilot;
         [Header("モード")]
         [Tooltip("縦モード。人間の選択と FD の自動遷移が同じノードを書く")]
         public string pitchModeSelectPath = "~/Input/PitchMode";
@@ -179,6 +181,7 @@ namespace FDMi.avionics
         int[] _pitchModeSelect, _vsCommand, _altitudeCommand, _navType;
         float[] _pitch, _altitude, _verticalSpeed, _tas, _gsDeviation, _pitchDelta;
         bool[] _navValid;
+        bool[] _isPilot;
 
         FDMiPitchMode _pitchMode;
         int _prevAltCmd;
@@ -192,6 +195,7 @@ namespace FDMi.avionics
 
         void Start()
         {
+            _isPilot = IsPilot.data;
             _pitchModeSelect = pitchModeSelect.data;
             _vsCommand = vsCommand.data;
             _altitudeCommand = altitudeCommand.data;
@@ -270,6 +274,8 @@ namespace FDMi.avionics
         // モードノードは人間と FD の共有状態。同じ値なら書かない（コールバックの無駄打ちを避ける）。
         void SetPitchMode(FDMiPitchMode mode)
         {
+            if(!_isPilot[0])
+                return;
             if (_pitchMode == mode)
                 return;
             _pitchMode = mode;

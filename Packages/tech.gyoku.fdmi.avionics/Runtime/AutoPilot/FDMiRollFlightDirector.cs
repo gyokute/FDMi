@@ -27,6 +27,8 @@ namespace FDMi.avionics
     [DefaultExecutionOrder(-400)]
     public class FDMiRollFlightDirector : FDMiBehaviour
     {
+        [FDMiDataPathConst("~/IsPilot")]
+        public FDMiBool IsPilot;
         [Header("モード")]
         [Tooltip("横モード。人間の選択と FD の自動遷移が同じノードを書く")]
         public string rollModeSelectPath = "~/Input/RollMode";
@@ -124,6 +126,7 @@ namespace FDMi.avionics
         int[] _rollModeSelect, _headingCommand, _navType;
         float[] _roll, _heading, _navCourse, _locDeviation, _rollDelta;
         bool[] _navValid;
+        bool[] _isPilot;
 
         FDMiRollMode _rollMode;
         float _rollCmd,
@@ -133,6 +136,7 @@ namespace FDMi.avionics
 
         void Start()
         {
+            _isPilot = IsPilot.data;
             _rollModeSelect = rollModeSelect.data;
             _headingCommand = headingCommand.data;
             _navCourse = navCourse.data;
@@ -193,6 +197,8 @@ namespace FDMi.avionics
 
         void SetRollMode(FDMiRollMode mode)
         {
+            if(!_isPilot[0])
+                return;
             if (_rollMode == mode)
                 return;
             _rollMode = mode;
