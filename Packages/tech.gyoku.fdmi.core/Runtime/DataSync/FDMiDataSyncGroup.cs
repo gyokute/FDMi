@@ -39,33 +39,141 @@ namespace FDMi.core
         // チャネルの語内配置。Editor の焼き値から Start で導く（同期しない）。
         [System.NonSerialized] public byte[] channelWords;
         [System.NonSerialized] public byte[] channelShifts;
-        // 受信時に変化したチャネルだけを FDMiData へ流すための前回値。
+        // 最後に同期済みの raw 値（受信または送信成功）。
         [System.NonSerialized] public uint[] lastValues;
+        // ローカルで最後に観測した raw 値。同値の毎フレーム書き込みを無視するために持つ。
+        [System.NonSerialized] public uint[] knownValues;
+        // 送信待ちのチャネル。抑止した派生更新はここに載せない。
+        [System.NonSerialized] public bool[] dirtyFlags;
+        // 今回の OnDataChanged で実際に変化したチャネルの作業領域。
+        [System.NonSerialized] public bool[] changedFlags;
         [System.NonSerialized] public bool initialized;
         [System.NonSerialized] public bool whenDeserializing;
+        // 受信直後の更新サイクルを吸収するフレーム。値が届いた直後に他コンポーネントが
+        // 書き戻す派生値を、ユーザー操作として送信しないため。
+        [System.NonSerialized] public int suppressUntilFrame = -1;
 
         void Start()
         {
             EnsureLayout();
+            if (!initialized)
+                InitializeBaseline();
+            // 後参加者の初回 Update で派生コンポーネントが prefab 既定値から作る値は吸収する。
+            // 初回受信そのものは禁止しないため、Owner には適用しない。
+            if (!Networking.IsOwner(gameObject) && suppressUntilFrame < Time.frameCount)
+                suppressUntilFrame = Time.frameCount;
         }
 
         public void OnDataChanged()
         {
             if (whenDeserializing)
                 return;
+            EnsureLayout();
+            if (!initialized)
+                InitializeBaseline();
+
+            if (Time.frameCount <= suppressUntilFrame)
+            {
+                AbsorbLocalValues();
+                return;
+            }
+
+            int n = channels.Length;
+            bool changed = false;
+            for (int i = 0; i < n; i++)
+            {
+                if (!channels[i])
+                {
+                    changedFlags[i] = false;
+                    continue;
+                }
+                uint raw = CurrentRaw(i);
+                if (raw != knownValues[i])
+                {
+                    knownValues[i] = raw;
+                    changedFlags[i] = true;
+                    changed = true;
+                }
+                else
+                {
+                    changedFlags[i] = false;
+                }
+            }
+            if (!changed)
+                return;
+
+            // 現 Owner が送信中なら、非 Owner のローカル更新は採用しない。
+            // PBB の派生ドライバのように全クライアントが書く値で所有権を奪い合わないため。
+            if (!Networking.IsOwner(gameObject) && !CanTakeOwnership())
+                return;
+
+            for (int i = 0; i < n; i++)
+            {
+                if (!changedFlags[i])
+                    continue;
+                dirtyFlags[i] = knownValues[i] != lastValues[i];
+            }
             TrySerialize();
         }
 
         public override void OnPreSerialization()
         {
             EnsureLayout();
-            Pack();
+            if (!initialized)
+                InitializeBaseline();
+            PackDirty();
         }
 
         public override void OnDeserialization()
         {
             EnsureLayout();
+            MarkReceived();
             Unpack();
+        }
+
+        protected override bool CanSerialize()
+        {
+            if (dirtyFlags == null)
+                return false;
+            for (int i = 0; i < dirtyFlags.Length; i++)
+                if (dirtyFlags[i])
+                    return true;
+            return false;
+        }
+
+        protected override void OnSerializationFailed()
+        {
+            // OnPreSerialization が words に書いた未送信値を同期済み値へ戻す。
+            // 次の送信で、別チャネルの古いローカル値まで一緒に送られるのを防ぐ。
+            RestoreWordsToSynced();
+        }
+
+        protected override void OnOwnershipLost()
+        {
+            if (dirtyFlags != null)
+                for (int i = 0; i < dirtyFlags.Length; i++)
+                    dirtyFlags[i] = false;
+            RestoreWordsToSynced();
+        }
+
+        protected override void OnSerializationSucceeded()
+        {
+            EnsureLayout();
+            if (!initialized)
+                return;
+            int n = channels.Length;
+            for (int i = 0; i < n; i++)
+            {
+                if (!channels[i])
+                {
+                    dirtyFlags[i] = false;
+                    continue;
+                }
+                uint synced = ReadWordBits(i);
+                lastValues[i] = synced;
+                if (dirtyFlags[i] && CurrentRaw(i) == synced)
+                    dirtyFlags[i] = false;
+            }
         }
 
         /// <summary>
@@ -104,48 +212,154 @@ namespace FDMi.core
             if (
                 channelWords != null
                 && channelWords.Length == n
+                && channelShifts != null
+                && channelShifts.Length == n
                 && lastValues != null
                 && lastValues.Length == n
+                && knownValues != null
+                && knownValues.Length == n
+                && dirtyFlags != null
+                && dirtyFlags.Length == n
+                && changedFlags != null
+                && changedFlags.Length == n
             )
                 return;
 
             channelWords = new byte[n];
             channelShifts = new byte[n];
             lastValues = new uint[n];
+            knownValues = new uint[n];
+            dirtyFlags = new bool[n];
+            changedFlags = new bool[n];
             ComputeLayout(channelWidths, channelWords, channelShifts);
             initialized = false;
         }
 
-        void Pack()
+        void InitializeBaseline()
         {
+            EnsureLayout();
+            if (initialized)
+                return;
+
             for (int w = 0; w < words.Length; w++)
                 words[w] = 0u;
 
-            for (int i = 0; i < channels.Length; i++)
+            int n = channels.Length;
+            for (int i = 0; i < n; i++)
+            {
+                if (!channels[i])
+                {
+                    lastValues[i] = 0u;
+                    knownValues[i] = 0u;
+                    dirtyFlags[i] = false;
+                    changedFlags[i] = false;
+                    continue;
+                }
+                uint raw = CurrentRaw(i);
+                lastValues[i] = raw;
+                knownValues[i] = raw;
+                dirtyFlags[i] = false;
+                changedFlags[i] = false;
+                WriteWordBits(i, raw);
+            }
+            initialized = true;
+        }
+
+        uint CurrentRaw(int i)
+        {
+            return Mask(Encode(i), channelWidths[i]);
+        }
+
+        uint ReadWordBits(int i)
+        {
+            return Mask(words[channelWords[i]] >> channelShifts[i], channelWidths[i]);
+        }
+
+        void WriteWordBits(int i, uint raw)
+        {
+            int width = channelWidths[i];
+            uint mask = MaxCode(width);
+            int shift = channelShifts[i];
+            int w = channelWords[i];
+            uint shiftedMask = mask << shift;
+            words[w] = (words[w] & (0xFFFFFFFFu ^ shiftedMask)) | ((raw & mask) << shift);
+        }
+
+        void AbsorbLocalValues()
+        {
+            if (!initialized || knownValues == null)
+                return;
+            int n = channels.Length;
+            for (int i = 0; i < n; i++)
             {
                 if (!channels[i])
                     continue;
-                words[channelWords[i]] |= Encode(i) << channelShifts[i];
+                knownValues[i] = CurrentRaw(i);
+            }
+        }
+
+        void PackDirty()
+        {
+            int n = channels.Length;
+            for (int i = 0; i < n; i++)
+            {
+                if (!channels[i])
+                {
+                    dirtyFlags[i] = false;
+                    continue;
+                }
+                if (!dirtyFlags[i])
+                    continue;
+                WriteWordBits(i, CurrentRaw(i));
+            }
+        }
+
+        void RestoreWordsToSynced()
+        {
+            if (!initialized || lastValues == null || channelWords == null)
+                return;
+            int n = channels.Length;
+            for (int i = 0; i < n; i++)
+            {
+                if (!channels[i])
+                    continue;
+                WriteWordBits(i, lastValues[i]);
             }
         }
 
         void Unpack()
         {
             whenDeserializing = true;
-            for (int i = 0; i < channels.Length; i++)
+            // 受信直後の更新サイクルで他コンポーネントが書き戻す値を吸収する。
+            suppressUntilFrame = Time.frameCount + 1;
+            int n = channels.Length;
+            for (int i = 0; i < n; i++)
             {
                 if (!channels[i])
                     continue;
 
-                uint raw = Mask(words[channelWords[i]] >> channelShifts[i], channelWidths[i]);
-                if (initialized && raw == lastValues[i])
+                uint raw = ReadWordBits(i);
+                // 送信待ちのローカル変更は、旧 Owner から遅れて届いたパケットで潰さない。
+                if (initialized && dirtyFlags[i])
+                {
+                    uint local = CurrentRaw(i);
+                    lastValues[i] = raw;
+                    knownValues[i] = local;
+                    if (local == raw)
+                        dirtyFlags[i] = false;
                     continue;
+                }
 
                 lastValues[i] = raw;
+                if (initialized && raw == knownValues[i])
+                    continue;
+
+                knownValues[i] = raw;
                 Apply(i, raw);
             }
             initialized = true;
             whenDeserializing = false;
+            AbsorbLocalValues();
         }
 
         uint Encode(int i)
