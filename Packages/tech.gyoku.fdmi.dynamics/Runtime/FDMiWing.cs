@@ -26,7 +26,10 @@ namespace FDMi.dynamics
     // 翼単独の揚力傾斜 (DATCOM、M=0・後退角0)。κ=1 でヘルムボルトの式に一致する。
     //   k = 1 / (π AR e),  e = 1.78 (1 - 0.045 AR^0.68) - 0.64
     // オズワルド係数はレイマーの近似。AR 3〜8 向けの式なので 0.6〜0.95 で切る。
+    // 機体固有の値が分かっているときは oswaldE で上書きする。
     // 誘導抗力は2次元抗力の外側で足す。マッハ補正カーブの意味 (2次元抗力への倍率) を変えないため。
+    // 誘導抗力は翼全体の CL で1回だけ求め、各区間の動圧×面積の重みで配分する。区間ごとの CL で
+    // 計算すると、フラップを出した区間だけが大きな CL を持ち、翼全体の誘導抗力より過大になる。
     //
     // 操舵面と高揚力装置は FDMiControlSurface が区間ごとの増分として出す。装置1つが1コンポーネントで、
     // 区間配列の並びは本コンポーネントの区間に合わせる。増分は装置側で舵角から求める。
@@ -198,6 +201,10 @@ namespace FDMi.dynamics
         [Tooltip("翼型の2次元揚力傾斜 [1/rad]")]
         public float airfoilLiftSlope = 6.283185f;
 
+        // オズワルド係数の上書き。0 以下ならレイマーの近似を使う。
+        [Tooltip("オズワルド係数の上書き。0 以下で自動 (レイマー近似)")]
+        public float oswaldE = 0f;
+
         // 前縁の位置。区間の境界 (station) ごとに1点で、区間数 + 1 点。単位は m。
         // 翼ローカル (本コンポーネントの transform 基準)。Editor が body ローカルへ直して焼き付ける。
         // 左翼端から右翼端の順に並べる (翼幅軸を右向きにそろえる規則がこの順を前提にする)。
@@ -239,6 +246,10 @@ namespace FDMi.dynamics
         // 面積加重平均の3次元揚力係数。下流翼が読む。
         [Tooltip("面積加重平均の揚力係数。下流翼が読む")]
         public float outCL;
+
+        // 面積加重平均の抗力係数。2次元抗力と誘導抗力の合計。
+        [Tooltip("面積加重平均の抗力係数")]
+        public float outCD;
 
         // いま効いている吹き下ろし角。単位は度。
         [Tooltip("効いている吹き下ろし角 [deg]")]
@@ -309,8 +320,10 @@ namespace FDMi.dynamics
             outAR = ar;
             outLiftGain = a3D / airfoilLiftSlope * kwb;
 
-            // 誘導抗力係数。オズワルド係数はレイマーの近似。
-            float e = 1.78f * (1f - 0.045f * Mathf.Pow(ar, 0.68f)) - 0.64f;
+            // 誘導抗力係数。オズワルド係数は上書き優先、なければレイマーの近似。
+            float e = oswaldE > 0f
+                ? oswaldE
+                : 1.78f * (1f - 0.045f * Mathf.Pow(ar, 0.68f)) - 0.64f;
             outInducedK = 1f / (Mathf.PI * ar * Mathf.Clamp(e, 0.6f, 0.95f));
 
             // 上流翼の吹き下ろし。上流翼の面積も自分の Start で数える (Start の実行順に依らない)。
@@ -371,6 +384,9 @@ namespace FDMi.dynamics
             totalForce = Vector3.zero;
             totalMoment = Vector3.zero;
             float clAreaSum = 0f;
+            float cdAreaSum = 0f;
+            Vector3 dragDirection = Vector3.zero;
+            Vector3 dragMomentPerCd = Vector3.zero;
             for (int i = 0; i < coordPos.Length; i++)
             {
                 // 装置の寄与を区間ごとに合算する。等価迎え角と揚力・抗力は加算、揚力倍率は積で効かせる。
@@ -412,21 +428,32 @@ namespace FDMi.dynamics
                 Vector3 cdNormal = Vector3.Normalize(sectionAir);
                 Vector3 clNormal = Vector3.Cross(spanNormal[i], cdNormal);
 
-                // 揚力は3次元の循環の倍率を掛ける。抗力は2次元の値に誘導抗力を足す。
+                // 揚力は3次元の循環の倍率を掛ける。抗力は2次元の値だけを区間ごとに足し、
+                // 誘導抗力はループの外で翼全体の CL から求める。
                 float machCl = clMach[i].Evaluate(mach);
                 float clCurve = clAlpha[i].Evaluate(aeff);
                 float clClean = clCurve * liftGain * machCl;
                 float cl = (clCurve + csCl) * csScale * liftGain * machCl;
-                float cd = (cdAlpha[i].Evaluate(aeff) + csCd) * cdMach[i].Evaluate(mach) + inducedK * cl * cl;
+                float cdProfile = (cdAlpha[i].Evaluate(aeff) + csCd) * cdMach[i].Evaluate(mach);
                 // 装置が作った揚力増分が連れてくる 1/4 弦まわりのモーメント。
                 float cm = cmAlpha[i].Evaluate(aeff) + _cmPerCl * (cl - clClean);
-                Vector3 cForce = cl * clNormal + cd * cdNormal;
+                Vector3 cForce = cl * clNormal + cdProfile * cdNormal;
                 totalForce += c * cForce;
                 totalMoment += c * (-sectionChord[i] * (cm * spanNormal[i])
                     + Vector3.Cross(coordPos[i] - cogOffset, cForce));
                 clAreaSum += cl * sectionArea[i];
+                cdAreaSum += cdProfile * sectionArea[i] * wingAreaCoef;
+                dragDirection += c * cdNormal;
+                dragMomentPerCd += c * Vector3.Cross(coordPos[i] - cogOffset, cdNormal);
             }
-            outCL = clAreaSum / _wingArea;
+            // 面積加重平均の CL。分母の _wingArea は wingAreaCoef 込みなので、分子にも同じ倍率を掛ける。
+            outCL = clAreaSum * wingAreaCoef / _wingArea;
+            // 誘導抗力は翼全体の CL で1回だけ求める。各区間の動圧×面積の重みで配分し、
+            // 抗力方向とモーメントを区間ごとの寄与の合計として加える。
+            float cdInduced = inducedK * outCL * outCL;
+            totalForce += dragDirection * cdInduced;
+            totalMoment += dragMomentPerCd * cdInduced;
+            outCD = cdAreaSum / _wingArea + cdInduced;
             outGroundFactor = ge;
             body.AddRelativeForce(totalForce);
             body.AddRelativeTorque(totalMoment);

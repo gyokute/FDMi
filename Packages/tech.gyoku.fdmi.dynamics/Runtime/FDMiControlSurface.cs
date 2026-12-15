@@ -20,13 +20,16 @@ namespace FDMi.dynamics
     // 動翼の効きは薄翼理論の舵効果 τ = 1 - (θ - sinθ)/π, θ = acos(2 c_e/c - 1)。
     // c_e/c=0.25 で τ=0.61 となり、DATCOM の plain flap の ΔCl_δ ≈ 0.06/deg と一致する。
     // フラップとスラットの揚力増分は DATCOM 流に ΔClmax をチャート値として与える。
-    // スラットは失速角を ΔClmax / 2π だけ延長し、減ったぶんの揚力を加算で戻す形にする。
+    // スラットは失速角を ΔCl / a だけ延長し、減ったぶんの揚力を加算で戻す形にする。
     // スポイラは平板の抗力 2 sin²δ と、コード比に比例する揚力の欠損で表す。
     //
-    // フラップとスラットの揚力は、正規化した舵角の liftExponent 乗で効かせる (既定1で線形)。
-    // 実機の高揚力装置は小さい舵角で揚力の大半を得る (DC-10 は Flaps 15 で着陸 CLmax の 8割)。
-    // Why not カーブ: 装置ごとに AnimationCurve を持つと Udon の Evaluate (外部呼び出し) が
-    // 1フレーム1回増え、区間ループの外とはいえ焼き付けの手間も増える。指数1つで同じ形が出る。
+    // フラップとスラットの揚力は、正規化した舵角の liftCurve で効かせる。
+    // 実機の高揚力装置は最大舵角の手前で揚力が飽和し、そこから先は抗力だけが増える。
+    // 例えば DC-10 は Flaps 35→50 で揚力がほとんど増えず、抗力が2倍になる。
+    // 指数1つではこの飽和を作れないため、装置ごとに1本のカーブで形を与える。
+    // 抗力は舵角の2乗のままでよい。35→50 の抗力増加はこの2乗が既に表す。
+    // Why not 抗力のカーブ: 曲線を増やすと Evaluate が増えるだけで、今回の形は2乗で足りる。
+    // Evaluate は区間ループの外で装置ごとに1回だけ。区間数ぶん呼ばない。
     //
     // 舵の遅れ (アクチュエータ) とヒンジモーメントは持たない。入力側のモジュールで作る。
     // Why not 焼き付け用の Editor: τ はコード比だけで決まるので、押す手間を増やすほどの量ではない。
@@ -53,18 +56,17 @@ namespace FDMi.dynamics
         [Min(1f)]
         public float maxDeflectionDeg = 50f;
 
-        // 最大舵角での区間 (2次元) の揚力係数増分。DATCOM のセクションのチャート値。フラップとスラットが使う。
-        // 機体の CLmax 増分は、これ × 装置が覆う面積比 × FDMiWing の outLiftGain になる。
-        // 機体で ΔCLmax を +1.0 欲しければ、面積比 0.6・outLiftGain 0.8 として 2 前後を入れる。
-        [Tooltip("最大舵角での揚力係数増分。フラップとスラットが使う")]
-        public float deltaClMax = 1f;
+        // フラップとスラットの揚力係数増分。x は |舵角| / maxDeflectionDeg (0..1)、
+        // y は区間 (2次元) の ΔCl そのもの。最大舵角での値が ΔClmax になる。
+        // 機体の CLmax 増分は、この曲線の値 × 装置が覆う面積比 × FDMiWing の outLiftGain。
+        // 動翼とスポイラでは使わない。
+        [Tooltip("Flap/Slat の揚力係数増分。x=正規化舵角(0..1)、y=区間の ΔCl (絶対値)")]
+        public AnimationCurve liftCurve;
 
-        // フラップとスラットの揚力の舵角依存の指数。δ/δmax をこの乗にしてから deltaClMax に掛ける。
-        // 1 が線形。1 未満にすると小さい舵角で揚力が出る (実機の二重スロット・ファウラーに近い)。
-        // 抗力 (δ_rad²) とスラットの迎角シフト・失速角延長も、この正規化した値で効く。
-        [Tooltip("揚力の舵角依存の指数。1 で線形")]
-        [Min(0.1f)]
-        public float liftExponent = 1f;
+        // 最大舵角での区間抗力係数の基準。動翼は 0.8、フラップは 0.5〜0.8、スラットは 0.05。
+        // フラップとスラットは舵角の2乗に、動翼は舵角の2乗に掛ける。
+        [Tooltip("最大舵角での区間抗力係数の基準。動翼 0.8、フラップ 0.5〜0.8、スラット 0.05")]
+        public float cdScale = 0.8f;
 
         [Header("区間")]
         // 区間ごとの配分比。FDMiWing の区間数と同じ長さにする。装置が覆う区間だけ 1 にする。
@@ -91,10 +93,6 @@ namespace FDMi.dynamics
 
         // 2次元翼型の揚力傾斜。スラットの失速角延長を揚力係数の増分に換算する。
         const float _a2D = 6.2831853f;
-        // 動翼とフラップの抗力係数。後縁の舵面が流れを曲げるぶんの目安。
-        const float _cdDeflect = 0.8f;
-        // スラットの抗力係数。前縁の出っ張りぶんだけ。
-        const float _cdSlat = 0.05f;
         // スポイラの抗力係数。平板が流れに直交するときの値。
         const float _cdSpoiler = 2f;
         // スポイラの揚力損失係数。コード比と sinδ に掛かる。
@@ -103,7 +101,8 @@ namespace FDMi.dynamics
         // Start() で求める。舵効果と、その他の換算値。
         float _tau;
         float _invMaxDeflection;
-        float _stallExtDeg;
+        // 1 Cl あたりの失速角延長 [deg/Cl]。1/a。
+        float _stallExtPerCl;
 
         // 舵角の配列。Start で1回だけ input.data の参照を受け、以降は先頭要素を読む。供給側の書き込みは
         // 同じ配列に載る。Why not FixedUpdate で input.Data: 他の UdonBehaviour のプロパティ読みは
@@ -118,18 +117,9 @@ namespace FDMi.dynamics
             float theta = Mathf.Acos(2f * chordRatio - 1f);
             _tau = 1f - (theta - Mathf.Sin(theta)) / Mathf.PI;
             _invMaxDeflection = 1f / maxDeflectionDeg;
-            // 失速角の延長。ΔClmax を 2次元揚力傾斜で割った角度だけ延ばせば、低迎角の揚力を
-            // 変えずに CLmax を ΔClmax だけ上げられる。
-            _stallExtDeg = deltaClMax * Mathf.Rad2Deg / _a2D;
-        }
-
-        // 正規化した舵角。符号は残し、大きさだけ指数を掛ける (負の舵角で Pow が NaN にならない)。
-        float Normalized(float deg)
-        {
-            float frac = Mathf.Abs(deg) * _invMaxDeflection;
-            if (liftExponent != 1f)
-                frac = Mathf.Pow(frac, liftExponent);
-            return frac * Mathf.Sign(deg);
+            // 失速角の延長。ΔCl を 2次元揚力傾斜で割った角度だけ延ばせば、低迎角の揚力を
+            // 変えずに CLmax を ΔCl だけ上げられる。
+            _stallExtPerCl = Mathf.Rad2Deg / _a2D;
         }
 
         void FixedUpdate()
@@ -147,20 +137,24 @@ namespace FDMi.dynamics
             {
                 // 舵角を等価な迎え角に置き換える。揚力の増分は区間の曲線の傾斜が決める。
                 alphaPer = _tau * deg;
-                cdPer = _cdDeflect * chordRatio * dRad * dRad;
+                cdPer = cdScale * chordRatio * dRad * dRad;
             }
             else if (type == FDMiWingDeviceType.Flap)
             {
-                clPer = deltaClMax * Normalized(deg);
-                cdPer = _cdDeflect * chordRatio * dRad * dRad;
+                float u = Mathf.Clamp01(Mathf.Abs(deg) * _invMaxDeflection);
+                float deltaCl = liftCurve.Evaluate(u) * Mathf.Sign(deg);
+                clPer = deltaCl;
+                cdPer = cdScale * chordRatio * dRad * dRad;
             }
             else if (type == FDMiWingDeviceType.Slat)
             {
-                float frac = Normalized(deg);
+                float u = Mathf.Clamp01(Mathf.Abs(deg) * _invMaxDeflection);
+                float deltaCl = liftCurve.Evaluate(u) * Mathf.Sign(deg);
                 // 失速角を延ばす向きに迎え角をずらし、減ったぶんの揚力を加算で戻す。
-                alphaPer = -_stallExtDeg * frac;
-                clPer = deltaClMax * frac;
-                cdPer = _cdSlat * chordRatio * frac * frac;
+                alphaPer = -_stallExtPerCl * deltaCl;
+                clPer = deltaCl;
+                // 抗力は揚力倍率ではなく舵角の2乗。出ている量で決まる。
+                cdPer = cdScale * chordRatio * u * u;
             }
             else
             {
