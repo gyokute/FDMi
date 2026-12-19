@@ -162,6 +162,8 @@ namespace FDMi.dynamics
         public float fuelEnableN2 = 0.15f;
         [Tooltip("燃料許可を解除する N2（ヒステリシス）")]
         public float fuelDisableN2 = 0.08f;
+        [Tooltip("スターターを自動でOFFにする N2")]
+        public float starterAutoOffN2 = 0.4f;
         [Tooltip("スロットル 0 のバルブ開度")]
         public float fuelIdle = 0.10f; // valve opening at thr=0; idle N2 emerges as (fuelIdle·ign)^(1/3) (load ∝ N³). 燃料比 = 回転³ の恒等式。
         [Tooltip("スターターの出力。N2 の目標回転")]
@@ -357,6 +359,10 @@ namespace FDMi.dynamics
             {
                 float thrustSS = SolveThrust();
                 body.AddForceAtPosition(transform.forward * thrustSS, transform.position, ForceMode.Force);
+
+                if(_n2 > starterAutoOffN2){
+                    Starter.Set(false);
+                }
             }
             else
             {
