@@ -164,11 +164,12 @@ namespace FDMi.avionics
 
                 // 手でブレーキを踏んだら降りる。作動直後の 3 秒は判定しないのは、
                 // ヨークの入力が 0 に戻りきる前の残りで解除されるのを防ぐため。
-                if (_yokeBrakeL[0] + _yokeBrakeR[0] > 0.1f && _activeTime > 3f)
+                if (_yokeBrakeL[0] + _yokeBrakeR[0] > 0.25f && _activeTime > 3f)
                 {
                     _disarmed = true;
                     _brake = 0f;
                     active = false;
+                    autoBrakeMode.Data = 1; 
                 }
             }
             else
