@@ -16,6 +16,11 @@ namespace FDMi.core
         [HideInInspector]
         public string[] callbackFunction;
 
+        // Editor が解決時に焼く同期グループへの直接リンク。
+        // Why-not: 一般コールバック経由にしない。Setter の同期入口を TriggerCallbacks の登録順から独立させるため。
+        [HideInInspector]
+        public FDMiDataSyncGroup syncGroup;
+
         /// <summary>
         /// 登録されたコールバックを呼び出す。
         /// </summary>
@@ -26,26 +31,43 @@ namespace FDMi.core
                     callbackBehaviour[i].SendCustomEvent(callbackFunction[i]);
         }
 
+        protected void NotifySyncGroup()
+        {
+            if (syncGroup)
+                syncGroup.NotifyExternalSet();
+        }
+
+        protected void NotifyAndTriggerCallbacks()
+        {
+            NotifySyncGroup();
+            TriggerCallbacks();
+        }
+
         // set primitive types
-        public virtual void Set(float i) => TriggerCallbacks();
+        public virtual void Set(float i) => NotifyAndTriggerCallbacks();
 
-        public virtual void Set(int i) => TriggerCallbacks();
+        public virtual void Set(int i) => NotifyAndTriggerCallbacks();
 
-        public virtual void Set(uint i) => TriggerCallbacks();
+        public virtual void Set(uint i) => NotifyAndTriggerCallbacks();
 
-        public virtual void Set(short i) => TriggerCallbacks();
+        public virtual void Set(short i) => NotifyAndTriggerCallbacks();
 
-        public virtual void Set(ushort i) => TriggerCallbacks();
+        public virtual void Set(ushort i) => NotifyAndTriggerCallbacks();
 
-        public virtual void Set(sbyte i) => TriggerCallbacks();
+        public virtual void Set(sbyte i) => NotifyAndTriggerCallbacks();
 
-        public virtual void Set(byte i) => TriggerCallbacks();
+        public virtual void Set(byte i) => NotifyAndTriggerCallbacks();
 
-        public virtual void Set(String i) => TriggerCallbacks();
+        public virtual void Set(String i) => NotifyAndTriggerCallbacks();
 
-        public virtual void Set(Vector3 i) => TriggerCallbacks();
+        public virtual void Set(Vector3 i) => NotifyAndTriggerCallbacks();
 
-        public virtual void Set(Quaternion i) => TriggerCallbacks();
+        public virtual void Set(Quaternion i) => NotifyAndTriggerCallbacks();
+
+        // set primitive types from sync group without notifying the group
+        public virtual void SetFromSyncGroup(float i) => TriggerCallbacks();
+
+        public virtual void SetFromSyncGroup(int i) => TriggerCallbacks();
 
         // get primitive types
         public virtual float GetFloat() => 0f;

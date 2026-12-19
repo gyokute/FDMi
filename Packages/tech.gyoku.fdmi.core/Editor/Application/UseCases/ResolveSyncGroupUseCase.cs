@@ -36,6 +36,11 @@ namespace FDMi.core.Editor.Application.UseCases
             var widthsProp = so.FindProperty(nameof(FDMiDataSyncGroup.channelWidths));
             var scalesProp = so.FindProperty(nameof(FDMiDataSyncGroup.channelScales));
 
+            int oldCount = channelsProp.arraySize;
+            var oldChannels = new FDMiData[oldCount];
+            for (int i = 0; i < oldCount; i++)
+                oldChannels[i] = channelsProp.GetArrayElementAtIndex(i).objectReferenceValue as FDMiData;
+
             int count = pathsProp.arraySize;
             var resolved = new FDMiData[count];
             for (int i = 0; i < count; i++)
@@ -85,15 +90,80 @@ namespace FDMi.core.Editor.Application.UseCases
 
             so.ApplyModifiedPropertiesWithoutUndo();
 
-            // ビルド時の ResolveAll はユースケースの実行順を保証しない。解決直後に登録しておけば、
-            // RegisterCallbacksUseCase が古い channels で先に走っても最終状態は新しいチャネルに一致する。
-            new RegisterCallbacksUseCase().Execute(target);
+            // 旧構成の一般コールバック登録を外し、Setter から同期入口へ直接リンクする。
+            for (int i = 0; i < oldChannels.Length; i++)
+                if (oldChannels[i] != null && !Contains(resolved, oldChannels[i]))
+                    ClearLink(oldChannels[i], group);
+            for (int i = 0; i < resolved.Length; i++)
+                if (resolved[i] != null)
+                    Link(resolved[i], group);
         }
 
         public void ExecuteAll()
         {
             foreach (var group in Object.FindObjectsByType<FDMiDataSyncGroup>(FindObjectsSortMode.None))
                 Execute(group);
+        }
+
+        static bool Contains(FDMiData[] data, FDMiData target)
+        {
+            for (int i = 0; i < data.Length; i++)
+                if (data[i] == target)
+                    return true;
+            return false;
+        }
+
+        static void Link(FDMiData data, FDMiDataSyncGroup group)
+        {
+            var so = new SerializedObject(data);
+            so.Update();
+            bool changed = false;
+            var linkProp = so.FindProperty(nameof(FDMiData.syncGroup));
+            if (linkProp != null && linkProp.objectReferenceValue != (Object)group)
+            {
+                linkProp.objectReferenceValue = group;
+                changed = true;
+            }
+            if (RemoveLegacyCallbacks(so, group))
+                changed = true;
+            if (changed)
+                so.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        static void ClearLink(FDMiData data, FDMiDataSyncGroup group)
+        {
+            var so = new SerializedObject(data);
+            so.Update();
+            bool changed = false;
+            var linkProp = so.FindProperty(nameof(FDMiData.syncGroup));
+            if (linkProp != null && linkProp.objectReferenceValue == (Object)group)
+            {
+                linkProp.objectReferenceValue = null;
+                changed = true;
+            }
+            if (RemoveLegacyCallbacks(so, group))
+                changed = true;
+            if (changed)
+                so.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        static bool RemoveLegacyCallbacks(SerializedObject so, FDMiDataSyncGroup group)
+        {
+            var behaviourProp = so.FindProperty(nameof(FDMiData.callbackBehaviour));
+            var functionProp = so.FindProperty(nameof(FDMiData.callbackFunction));
+            if (behaviourProp == null || functionProp == null)
+                return false;
+            bool changed = false;
+            for (int i = behaviourProp.arraySize - 1; i >= 0; i--)
+            {
+                if (behaviourProp.GetArrayElementAtIndex(i).objectReferenceValue != (Object)group)
+                    continue;
+                behaviourProp.GetArrayElementAtIndex(i).objectReferenceValue = null;
+                behaviourProp.DeleteArrayElementAtIndex(i);
+                functionProp.DeleteArrayElementAtIndex(i);
+                changed = true;
+            }
+            return changed;
         }
     }
 }

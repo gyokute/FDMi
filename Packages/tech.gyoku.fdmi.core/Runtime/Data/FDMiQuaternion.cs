@@ -17,6 +17,7 @@ namespace FDMi.core
         public override void Set(Quaternion src)
         {
             data[0] = src;
+            NotifySyncGroup();
             TriggerCallbacks();
         }
 

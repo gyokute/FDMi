@@ -17,6 +17,7 @@ namespace FDMi.core
         public virtual void Set(Component src)
         {
             data[0] = src;
+            NotifySyncGroup();
             TriggerCallbacks();
         }
     }

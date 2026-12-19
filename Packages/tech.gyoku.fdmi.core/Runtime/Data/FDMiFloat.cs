@@ -17,6 +17,7 @@ namespace FDMi.core
         public override void Set(float src)
         {
             data[0] = src;
+            NotifySyncGroup();
             TriggerCallbacks();
         }
 
@@ -45,5 +46,13 @@ namespace FDMi.core
         public override sbyte GetSByte() => (sbyte)(data[0]);
 
         public override byte GetByte() => (byte)(data[0]);
+
+        public override void SetFromSyncGroup(float src)
+        {
+            data[0] = src;
+            TriggerCallbacks();
+        }
+
+        public override void SetFromSyncGroup(int i) => SetFromSyncGroup((float)i);
     }
 }

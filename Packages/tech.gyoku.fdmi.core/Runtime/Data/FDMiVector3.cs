@@ -17,6 +17,7 @@ namespace FDMi.core
         public override void Set(Vector3 src)
         {
             data[0] = src;
+            NotifySyncGroup();
             TriggerCallbacks();
         }
 

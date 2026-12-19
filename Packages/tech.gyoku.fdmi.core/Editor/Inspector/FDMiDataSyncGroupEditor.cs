@@ -151,7 +151,6 @@ namespace FDMi.core.Editor.Inspector
         static void Resolve(Object target)
         {
             new ResolveSyncGroupUseCase().Execute(target);
-            new RegisterCallbacksUseCase().Execute(target);
         }
     }
 }

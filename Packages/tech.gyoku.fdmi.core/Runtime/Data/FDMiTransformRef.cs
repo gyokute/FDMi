@@ -17,6 +17,7 @@ namespace FDMi.core
         public virtual void set(Transform src)
         {
             data[0] = src;
+            NotifySyncGroup();
             TriggerCallbacks();
         }
     }

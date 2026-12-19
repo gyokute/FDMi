@@ -30,7 +30,6 @@ namespace FDMi.core
         [HideInInspector] public float[] channelMaxs = new float[0];
 
         [HideInInspector]
-        [FDMiRegisterCallback(nameof(OnDataChanged))]
         public FDMiData[] channels = new FDMiData[0];
 
         // 同期する語。長さは Editor が全クライアント共通の prefab 値として焼く。
@@ -41,78 +40,59 @@ namespace FDMi.core
         [System.NonSerialized] public byte[] channelShifts;
         // 最後に同期済みの raw 値（受信または送信成功）。
         [System.NonSerialized] public uint[] lastValues;
-        // ローカルで最後に観測した raw 値。同値の毎フレーム書き込みを無視するために持つ。
-        [System.NonSerialized] public uint[] knownValues;
-        // 送信待ちのチャネル。抑止した派生更新はここに載せない。
+        // 送信待ちのチャネル。
         [System.NonSerialized] public bool[] dirtyFlags;
-        // 今回の OnDataChanged で実際に変化したチャネルの作業領域。
-        [System.NonSerialized] public bool[] changedFlags;
         [System.NonSerialized] public bool initialized;
-        [System.NonSerialized] public bool whenDeserializing;
-        // 受信直後の更新サイクルを吸収するフレーム。値が届いた直後に他コンポーネントが
-        // 書き戻す派生値を、ユーザー操作として送信しないため。
-        [System.NonSerialized] public int suppressUntilFrame = -1;
+        // 受信値適用中にコールバックから外部 Set が来たか。適用完了後に走査する。
+        [System.NonSerialized] public bool receiving;
+        [System.NonSerialized] public bool externalSetDuringReceive;
 
         void Start()
         {
             EnsureLayout();
             if (!initialized)
                 InitializeBaseline();
-            // 後参加者の初回 Update で派生コンポーネントが prefab 既定値から作る値は吸収する。
-            // 初回受信そのものは禁止しないため、Owner には適用しない。
-            if (!Networking.IsOwner(gameObject) && suppressUntilFrame < Time.frameCount)
-                suppressUntilFrame = Time.frameCount;
         }
 
-        public void OnDataChanged()
+        /// <summary>
+        /// 通常の FDMiData.Set() から直接呼ぶ同期入口。
+        /// 値が同じ Setter でも所有権を主張し、wire 差分がある場合だけ送信する。
+        /// </summary>
+        public void NotifyExternalSet()
         {
-            if (whenDeserializing)
-                return;
             EnsureLayout();
             if (!initialized)
                 InitializeBaseline();
 
-            if (Time.frameCount <= suppressUntilFrame)
+            // 所有権の決定は一般コールバックの登録順や処理時刻に依存させない。
+            if (!Networking.IsOwner(gameObject))
+                Networking.SetOwner(Networking.LocalPlayer, gameObject);
+
+            // 受信適用中のコールバックからの Set は、全チャネルへ受信値を適用し終えてから
+            // 同期済み基準と比較する。未適用チャネルのローカル値を差分として送らないため。
+            if (receiving)
             {
-                AbsorbLocalValues();
+                externalSetDuringReceive = true;
                 return;
             }
 
             int n = channels.Length;
-            bool changed = false;
+            bool dirty = false;
             for (int i = 0; i < n; i++)
             {
                 if (!channels[i])
                 {
-                    changedFlags[i] = false;
+                    dirtyFlags[i] = false;
                     continue;
                 }
-                uint raw = CurrentRaw(i);
-                if (raw != knownValues[i])
-                {
-                    knownValues[i] = raw;
-                    changedFlags[i] = true;
-                    changed = true;
-                }
-                else
-                {
-                    changedFlags[i] = false;
-                }
+                bool changed = CurrentRaw(i) != lastValues[i];
+                dirtyFlags[i] = changed;
+                if (changed)
+                    dirty = true;
             }
-            if (!changed)
+            if (!dirty)
                 return;
 
-            // 現 Owner が送信中なら、非 Owner のローカル更新は採用しない。
-            // PBB の派生ドライバのように全クライアントが書く値で所有権を奪い合わないため。
-            if (!Networking.IsOwner(gameObject) && !CanTakeOwnership())
-                return;
-
-            for (int i = 0; i < n; i++)
-            {
-                if (!changedFlags[i])
-                    continue;
-                dirtyFlags[i] = knownValues[i] != lastValues[i];
-            }
             TrySerialize();
         }
 
@@ -127,7 +107,6 @@ namespace FDMi.core
         public override void OnDeserialization()
         {
             EnsureLayout();
-            MarkReceived();
             Unpack();
         }
 
@@ -216,21 +195,15 @@ namespace FDMi.core
                 && channelShifts.Length == n
                 && lastValues != null
                 && lastValues.Length == n
-                && knownValues != null
-                && knownValues.Length == n
                 && dirtyFlags != null
                 && dirtyFlags.Length == n
-                && changedFlags != null
-                && changedFlags.Length == n
             )
                 return;
 
             channelWords = new byte[n];
             channelShifts = new byte[n];
             lastValues = new uint[n];
-            knownValues = new uint[n];
             dirtyFlags = new bool[n];
-            changedFlags = new bool[n];
             ComputeLayout(channelWidths, channelWords, channelShifts);
             initialized = false;
         }
@@ -250,16 +223,12 @@ namespace FDMi.core
                 if (!channels[i])
                 {
                     lastValues[i] = 0u;
-                    knownValues[i] = 0u;
                     dirtyFlags[i] = false;
-                    changedFlags[i] = false;
                     continue;
                 }
                 uint raw = CurrentRaw(i);
                 lastValues[i] = raw;
-                knownValues[i] = raw;
                 dirtyFlags[i] = false;
-                changedFlags[i] = false;
                 WriteWordBits(i, raw);
             }
             initialized = true;
@@ -283,19 +252,6 @@ namespace FDMi.core
             int w = channelWords[i];
             uint shiftedMask = mask << shift;
             words[w] = (words[w] & (0xFFFFFFFFu ^ shiftedMask)) | ((raw & mask) << shift);
-        }
-
-        void AbsorbLocalValues()
-        {
-            if (!initialized || knownValues == null)
-                return;
-            int n = channels.Length;
-            for (int i = 0; i < n; i++)
-            {
-                if (!channels[i])
-                    continue;
-                knownValues[i] = CurrentRaw(i);
-            }
         }
 
         void PackDirty()
@@ -329,37 +285,35 @@ namespace FDMi.core
 
         void Unpack()
         {
-            whenDeserializing = true;
-            // 受信直後の更新サイクルで他コンポーネントが書き戻す値を吸収する。
-            suppressUntilFrame = Time.frameCount + 1;
             int n = channels.Length;
+            // 受信 words を全チャネルの同期済み基準にする。ローカルの未送信値は保持しない。
+            for (int i = 0; i < n; i++)
+            {
+                if (!channels[i])
+                {
+                    lastValues[i] = 0u;
+                    dirtyFlags[i] = false;
+                    continue;
+                }
+                lastValues[i] = ReadWordBits(i);
+                dirtyFlags[i] = false;
+            }
+            initialized = true;
+
+            receiving = true;
             for (int i = 0; i < n; i++)
             {
                 if (!channels[i])
                     continue;
-
-                uint raw = ReadWordBits(i);
-                // 送信待ちのローカル変更は、旧 Owner から遅れて届いたパケットで潰さない。
-                if (initialized && dirtyFlags[i])
-                {
-                    uint local = CurrentRaw(i);
-                    lastValues[i] = raw;
-                    knownValues[i] = local;
-                    if (local == raw)
-                        dirtyFlags[i] = false;
-                    continue;
-                }
-
-                lastValues[i] = raw;
-                if (initialized && raw == knownValues[i])
-                    continue;
-
-                knownValues[i] = raw;
-                Apply(i, raw);
+                ApplyRemote(i, lastValues[i]);
             }
-            initialized = true;
-            whenDeserializing = false;
-            AbsorbLocalValues();
+            receiving = false;
+
+            if (externalSetDuringReceive)
+            {
+                externalSetDuringReceive = false;
+                NotifyExternalSet();
+            }
         }
 
         uint Encode(int i)
@@ -373,30 +327,30 @@ namespace FDMi.core
             );
         }
 
-        void Apply(int i, uint raw)
+        public void ApplyRemote(int i, uint raw)
         {
             byte scale = channelScales[i];
             int width = channelWidths[i];
 
             if (scale == ScaleBool)
             {
-                channels[i].Set(raw != 0 ? 1 : 0);
+                channels[i].SetFromSyncGroup(raw != 0 ? 1 : 0);
                 return;
             }
 
             if (scale == ScaleRawU)
             {
-                channels[i].Set(FromBits(raw, width));
+                channels[i].SetFromSyncGroup(FromBits(raw, width));
                 return;
             }
 
             if (scale == ScaleRawS)
             {
-                channels[i].Set(SignExtend(raw, width));
+                channels[i].SetFromSyncGroup(SignExtend(raw, width));
                 return;
             }
 
-            channels[i].Set(DecodeValue(raw, scale, width, channelMins[i], channelMaxs[i]));
+            channels[i].SetFromSyncGroup(DecodeValue(raw, scale, width, channelMins[i], channelMaxs[i]));
         }
 
         /// <summary>
