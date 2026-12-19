@@ -110,7 +110,7 @@ namespace FDMi.avionics
             else if (_trimDeg < trimMinDeg)
                 _trimDeg = trimMinDeg;
 
-            _trimAngle[0] = _trimDeg;
+            trimAngle.Data = _trimDeg;
         }
     }
 }
