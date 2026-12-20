@@ -24,15 +24,16 @@ namespace FDMi.avionics
     public class FDMiRadarAltitude : FDMiBehaviour
     {
         [Header("入力")]
-        [Tooltip("物体。レイの原点")]
-        public Rigidbody body;
-
         [Tooltip("地面とみなすレイヤ")]
         public LayerMask groundMask;
 
         [Tooltip("レイの最大距離 [m]")]
         [Min(0.1f)]
         public float maxDistance = 200f;
+
+        
+        [Tooltip("高度補正値 [m]")]
+        public float offset = 0f;
 
         [Tooltip("FDMiGroundAttitude が書く相対姿勢と共有するパス。FEF 鉛直の復元に読む")]
         public string attitudePath = "~/Physics/Attitude";
@@ -65,17 +66,18 @@ namespace FDMi.avionics
             RaycastHit hit;
 
             // rel = QInv(basis)⊗absRot。FEF 鉛直の view 表現は viewRot⊗(QInv(rel)⊗down)。
-            Quaternion rel = _attitude[0];
-            Quaternion inv = new Quaternion(-rel.x, -rel.y, -rel.z, rel.w);
-            Vector3 dir = body.rotation * (inv * Vector3.down);
+            // Quaternion rel = _attitude[0];
+            // Quaternion inv = new Quaternion(-rel.x, -rel.y, -rel.z, rel.w);
+            // Vector3 dir = body.rotation * (inv * Vector3.down);
+            Vector3 dir = Quaternion.Inverse(_attitude[0]) * Vector3.down;
 
-            if (Physics.Raycast(body.position, dir, out hit, maxDistance, _groundMask))
+            if (Physics.Raycast(transform.position, dir, out hit, maxDistance, _groundMask))
             {
-                _radarAltitude[0] = hit.distance;
+                _radarAltitude[0] = hit.distance + offset;
             }
             else
             {
-                _radarAltitude[0] = maxDistance;
+                _radarAltitude[0] = maxDistance + offset;
             }
         }
     }
