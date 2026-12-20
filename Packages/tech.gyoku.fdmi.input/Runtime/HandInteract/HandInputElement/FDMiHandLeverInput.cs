@@ -74,8 +74,9 @@ namespace FDMi.input
 
         public override void WhileGrab(FDMiHandInputGroup group)
         {
-            if (useShiftMultiplier && group.axes[(int)multiplierShiftAxis] > multiplierShiftThreshold)
-                innerValue += handMovement * shiftedMultiplier;
+            bool isShifted = useShiftMultiplier && group.axes[(int)multiplierShiftAxis] > multiplierShiftThreshold;
+            if (isShifted)
+                innerValue += handMovement * multiplier * shiftedMultiplier;
             else
                 innerValue += handMovement * multiplier;
 
@@ -85,7 +86,7 @@ namespace FDMi.input
                 innerValue = Mathf.Clamp(innerValue, min, max);
 
             if (!preventSetWhileHold)
-                output.Set(RoundToStep(innerValue, outputStep));
+                output.Set(RoundToStep(innerValue, (isShifted ? shiftedMultiplier : 1) * outputStep));
         }
 
         public override void OnGrabEnd()
