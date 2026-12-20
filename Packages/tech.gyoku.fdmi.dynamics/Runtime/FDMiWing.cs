@@ -120,7 +120,7 @@ namespace FDMi.dynamics
         public FDMiFloat heightInput;
 
         [Tooltip("取付角の解決パス")]
-        public string IncidencePath = "~/Physics/TrimAngle";
+        public string IncidencePath = "~/Avionics/TrimAngle";
 
         // 翼全体の取付角。全遊動水平尾翼のトリムに使う。正で前縁が上がり、区間の迎角が増える。単位は度。
         // 区間ごとの装置 (FDMiControlSurface) の等価迎角とは別扱い。
@@ -376,6 +376,7 @@ namespace FDMi.dynamics
                 incidence = _incidence[0];
 
             // 機体座標で見た対気速度と角速度。V1 と同じく「風 - 機体速度」を気流の正方向とする。
+            // Rigidbody.velocity は重心速度なので、回転が作る速度も重心からの位置で取る。
             Quaternion invRot = Quaternion.Inverse(body.rotation);
             Vector3 airspeed = invRot * (_wind[0] - body.velocity);
             Vector3 airAngularVelocity = invRot * body.angularVelocity;
@@ -404,7 +405,8 @@ namespace FDMi.dynamics
                 }
 
                 // 区間の対気速度。並進に回転の誘起速度を足し、スパン方向成分を落とす。
-                Vector3 sectionAir = airspeed - Vector3.Cross(airAngularVelocity, coordPos[i]);
+                Vector3 lever = coordPos[i] - cogOffset;
+                Vector3 sectionAir = airspeed - Vector3.Cross(airAngularVelocity, lever);
                 sectionAir = Vector3.ProjectOnPlane(sectionAir, spanNormal[i]);
 
                 // 下流翼は上流翼の後流の分だけ迎え角が下がる。
@@ -440,11 +442,11 @@ namespace FDMi.dynamics
                 Vector3 cForce = cl * clNormal + cdProfile * cdNormal;
                 totalForce += c * cForce;
                 totalMoment += c * (-sectionChord[i] * (cm * spanNormal[i])
-                    + Vector3.Cross(coordPos[i] - cogOffset, cForce));
+                    + Vector3.Cross(lever, cForce));
                 clAreaSum += cl * sectionArea[i];
                 cdAreaSum += cdProfile * sectionArea[i] * wingAreaCoef;
                 dragDirection += c * cdNormal;
-                dragMomentPerCd += c * Vector3.Cross(coordPos[i] - cogOffset, cdNormal);
+                dragMomentPerCd += c * Vector3.Cross(lever, cdNormal);
             }
             // 面積加重平均の CL。分母の _wingArea は wingAreaCoef 込みなので、分子にも同じ倍率を掛ける。
             outCL = clAreaSum * wingAreaCoef / _wingArea;

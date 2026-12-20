@@ -39,14 +39,14 @@ namespace FDMi.avionics
         public FDMiFloat trimDeltaR;
 
         [Tooltip("AP1 のピッチトリムレートのパス")]
-        public string apTrim1Path = "~/Input/AutoPilot/AP1/TrimRate";
+        public string apTrim1Path = "~/Avionics/AutoPilot/AP1/TrimRate";
 
         [FDMiDataPath(nameof(apTrim1Path))]
         [Tooltip("AP1 のピッチトリムレート [-1,1]")]
         public FDMiFloat apTrim1;
 
         [Tooltip("AP2 のピッチトリムレートのパス")]
-        public string apTrim2Path = "~/Input/AutoPilot/AP2/TrimRate";
+        public string apTrim2Path = "~/Avionics/AutoPilot/AP2/TrimRate";
 
         [FDMiDataPath(nameof(apTrim2Path))]
         [Tooltip("AP2 のピッチトリムレート [-1,1]")]
@@ -54,7 +54,7 @@ namespace FDMi.avionics
 
         [Header("出力")]
         [Tooltip("トリム角のパス")]
-        public string trimAnglePath = "~/Physics/TrimAngle";
+        public string trimAnglePath = "~/Avionics/TrimAngle";
 
         [FDMiDataPath(nameof(trimAnglePath))]
         [Tooltip("トリム角 [deg]。正で前縁上がり")]

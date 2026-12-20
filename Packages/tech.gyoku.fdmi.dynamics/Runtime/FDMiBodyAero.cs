@@ -140,8 +140,10 @@ namespace FDMi.dynamics
             float rho = _rho[0];
 
             // 空力中心の対気速度。並進に回転の誘起速度を足す。機体速度 - 風。
+            // Rigidbody.velocity は重心速度なので、回転が作る速度も重心からの位置で取る。
             Quaternion invRot = Quaternion.Inverse(body.rotation);
-            Vector3 u = invRot * (body.velocity - _wind[0]) + Vector3.Cross(invRot * body.angularVelocity, centerOfPressure);
+            Vector3 lever = centerOfPressure - body.centerOfMass;
+            Vector3 u = invRot * (body.velocity - _wind[0]) + Vector3.Cross(invRot * body.angularVelocity, lever);
 
             // 停機・微速では力も係数も出さずに帰る。ゼロ割り防止も兼ねる。
             float v2 = u.sqrMagnitude;
@@ -169,7 +171,7 @@ namespace FDMi.dynamics
             force -= axis * (q * _cdA);
 
             totalForce = force;
-            totalMoment = Vector3.Cross(centerOfPressure - body.centerOfMass, force);
+            totalMoment = Vector3.Cross(lever, force);
             body.AddRelativeForce(force);
             body.AddRelativeTorque(totalMoment);
 

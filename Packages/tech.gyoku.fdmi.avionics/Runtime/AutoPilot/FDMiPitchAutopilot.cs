@@ -71,13 +71,13 @@ namespace FDMi.avionics
 
         [Header("出力")]
         [Tooltip("ピッチ軸へ足す補正（PD＋レート累積）。FDMiFlightControl がヨークと加算する")]
-        public string apOutputPath = "~/Input/AutoPilot/AP1/Pitch";
+        public string apOutputPath = "~/Avionics/AutoPilot/AP1/Pitch";
 
         [FDMiDataPath(nameof(apOutputPath))]
         public FDMiFloat apOutput;
 
         [Tooltip("ピッチトリムへ出すレート [-1,1]。FDMiTrimControl が 0.5 deg/s で積分する")]
-        public string trimRatePath = "~/Input/AutoPilot/AP1/TrimRate";
+        public string trimRatePath = "~/Avionics/AutoPilot/AP1/TrimRate";
 
         [FDMiDataPath(nameof(trimRatePath))]
         public FDMiFloat trimRate;

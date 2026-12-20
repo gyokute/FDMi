@@ -21,7 +21,7 @@ namespace FDMi.avionics
 
         [Header("出力")]
         [Tooltip("ラダー指令のパス")]
-        public string rudderPath = "~/Input/YawDamper/Rudder";
+        public string rudderPath = "~/Avionics/YawDamper/Rudder";
 
         [FDMiDataPath(nameof(rudderPath))]
         [Tooltip("ラダー指令 [-1,1] を書く FDMiFloat")]
@@ -33,11 +33,11 @@ namespace FDMi.avionics
         public float tau = 2f;
 
         [Tooltip("ヨーレート→ラダーのゲイン [1/(deg/s)]")]
-        public float gain = 0.02f;
+        public float gain = 0.01f;
 
         [Tooltip("ラダー指令の上限 [0,1]")]
         [Range(0f, 1f)]
-        public float authority = 0.2f;
+        public float authority = 0.1f;
 
         float[] _rudder;
         float _hp;

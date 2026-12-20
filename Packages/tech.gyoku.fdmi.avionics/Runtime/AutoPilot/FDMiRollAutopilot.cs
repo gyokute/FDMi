@@ -53,7 +53,7 @@ namespace FDMi.avionics
 
         [Header("出力")]
         [Tooltip("ロール軸へ足す補正（PD＋レート累積）。FDMiFlightControl がヨークと加算する")]
-        public string apOutputPath = "~/Input/AutoPilot/AP1/Roll";
+        public string apOutputPath = "~/Avionics/AutoPilot/AP1/Roll";
 
         [FDMiDataPath(nameof(apOutputPath))]
         public FDMiFloat apOutput;

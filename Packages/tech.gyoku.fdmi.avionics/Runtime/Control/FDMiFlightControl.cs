@@ -77,35 +77,35 @@ namespace FDMi.avionics
 
         [Header("自動操縦")]
         [Tooltip("AP1 のピッチバイアスのパス")]
-        public string apPitchPath = "~/Input/AutoPilot/AP1/Pitch";
+        public string apPitchPath = "~/Avionics/AutoPilot/AP1/Pitch";
 
         [FDMiDataPath(nameof(apPitchPath))]
         [Tooltip("AP1 のピッチバイアス [-1,1]")]
         public FDMiFloat apPitch;
 
         [Tooltip("AP2 のピッチバイアスのパス")]
-        public string apPitch2Path = "~/Input/AutoPilot/AP2/Pitch";
+        public string apPitch2Path = "~/Avionics/AutoPilot/AP2/Pitch";
 
         [FDMiDataPath(nameof(apPitch2Path))]
         [Tooltip("AP2 のピッチバイアス [-1,1]")]
         public FDMiFloat apPitch2;
 
         [Tooltip("AP1 のロールバイアスのパス")]
-        public string apRollPath = "~/Input/AutoPilot/AP1/Roll";
+        public string apRollPath = "~/Avionics/AutoPilot/AP1/Roll";
 
         [FDMiDataPath(nameof(apRollPath))]
         [Tooltip("AP1 のロールバイアス [-1,1]")]
         public FDMiFloat apRoll;
 
         [Tooltip("AP2 のロールバイアスのパス")]
-        public string apRoll2Path = "~/Input/AutoPilot/AP2/Roll";
+        public string apRoll2Path = "~/Avionics/AutoPilot/AP2/Roll";
 
         [FDMiDataPath(nameof(apRoll2Path))]
         [Tooltip("AP2 のロールバイアス [-1,1]")]
         public FDMiFloat apRoll2;
 
         [Tooltip("ヨーダンパのラダーバイアスのパス")]
-        public string yawDamperPath = "~/Input/YawDamper/Rudder";
+        public string yawDamperPath = "~/Avionics/YawDamper/Rudder";
 
         [FDMiDataPath(nameof(yawDamperPath))]
         [Tooltip("ヨーダンパのラダーバイアス [-1,1]")]
